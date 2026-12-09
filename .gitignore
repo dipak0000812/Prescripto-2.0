@@ -1,57 +1,42 @@
-/.venv/
-/data/
-/outputs/
-__pycache__/
-*.pyc
-
-# Environment & Secrets
+# Secrets and local config
 .env
+.env.*
+!.env.example
 *.pem
 *.key
+secrets/
 
-# Python
+# Local data (may contain intake/transcripts)
+*.db
+*.sqlite
+*.sqlite3
+postgres-data/
+backend/data/transcripts/
+backend/data/sessions/
+logs/
+*.log
+
+# Python / Node
 __pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-share/python-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-
-# Virtual Environment
 .venv/
 venv/
-ENV/
-
-# Testing & Type Checking
-.pytest_cache/
+node_modules/
+dist/
+build/
 .coverage
 htmlcov/
-.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+*.onnx
+*.onnx.json
 
-# Local DB & Storage
-*.db
-prescripto.db
-prescripto_storage/
-node_modules/
-
-# OS / Editor
+# IDE / OS / Cursor (local AI rules — not committed)
+.cursor/
 .DS_Store
-Thumbs.db
-.vscode/
 .idea/
+*.swp
+.vscode/
 
+# Docker local volumes
+docker-data/

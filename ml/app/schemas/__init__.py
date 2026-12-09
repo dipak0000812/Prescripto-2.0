@@ -1,1 +1,0 @@
-# Perception schemas package.
