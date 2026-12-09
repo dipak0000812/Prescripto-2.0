@@ -1,0 +1,477 @@
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import "./LandingPage.css";
+
+type LandingPageProps = {
+  onStartCare: () => void;
+  onRunDemo: () => void;
+};
+
+const challenges = [
+  {
+    title: "Fragmented Discovery",
+    description:
+      "Families spend days calling unverified directories after a sudden hospital discharge or stroke.",
+    stat: "48+ hrs",
+    label: "lost in coordination",
+    tone: "blue",
+  },
+  {
+    title: "Form & Jargon Fatigue",
+    description:
+      "Stressed caregivers and seniors struggle with rigid medical portals and complex clinical terms.",
+    stat: "65%",
+    label: "form drop-off rate",
+    tone: "violet",
+  },
+  {
+    title: "Privacy & Cost Confusion",
+    description:
+      "Unclear ₹ pricing and sharing sensitive medical history over unencrypted third-party apps.",
+    stat: "100%",
+    label: "local PII protection",
+    tone: "orange",
+  },
+];
+
+const steps = [
+  {
+    title: "Speak or Type Naturally",
+    description:
+      "Describe your parent's condition, city or PIN code, and monthly ₹ budget by chat or voice—no forms required.",
+    color: "#2563eb",
+  },
+  {
+    title: "AI Clinical Triage & Matching",
+    description:
+      "Local AI assesses care urgency and ranks care options in Pune, Mumbai, Bengaluru, and Delhi by specialty and language.",
+    color: "#8b5cf6",
+  },
+  {
+    title: "One-Click Structured Referral",
+    description:
+      "Generate a clear clinical intake summary and submit a simulated referral to the care provider you choose.",
+    color: "#f97316",
+  },
+];
+
+const innovations = [
+  {
+    title: "Conversational Intake Agent",
+    description: "Guided clinical slot-filling without rigid forms.",
+    tag: "Local Ollama LLaMA 3.2",
+    color: "violet",
+  },
+  {
+    title: "Voice-First Accessibility",
+    description: "Hands-free speech input and voice synthesis for seniors.",
+    tag: "Real-Time Speech API",
+    color: "rose",
+  },
+  {
+    title: "100% Local Privacy",
+    description: "Patient medical history stays on local infrastructure.",
+    tag: "Zero Cloud PII",
+    color: "amber",
+  },
+  {
+    title: "PIN-Code & Language Match",
+    description: "Match six-digit Indian PIN codes and Marathi, Hindi, or English.",
+    tag: "Regional Triage",
+    color: "emerald",
+  },
+  {
+    title: "Transparent ₹ Budgeting",
+    description: "Find care options within a family's monthly rupee budget.",
+    tag: "INR Cost Engine",
+    color: "blue",
+  },
+  {
+    title: "Closed-Loop Referrals",
+    description: "Create a structured handoff with provider details and a care plan.",
+    tag: "End-to-End Workflow",
+    color: "cyan",
+  },
+];
+
+const toolkit = [
+  "Guided Intake State Machine",
+  "Voice & Mic Input",
+  "Live Progress Tracker",
+  "Indian PIN Code Validation",
+  "Marathi / Hindi / English Care Tags",
+  "Structured Referral Summary",
+  "Local PostgreSQL Persistence",
+  "Zero Login Friction",
+];
+
+function Reveal({
+  children,
+  className = "",
+  delay = 0,
+}: {
+  children: ReactNode;
+  className?: string;
+  delay?: number;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setVisible(true);
+          observer.unobserve(entry.target);
+        }
+      },
+      { threshold: 0.1, rootMargin: "0px 0px -50px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div
+      ref={ref}
+      className={`zen-reveal${visible ? " is-visible" : ""} ${className}`}
+      style={{ transitionDelay: `${delay}ms` } as CSSProperties}
+    >
+      {children}
+    </div>
+  );
+}
+
+function ArrowIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+      <path d="M5 12h14m-6-6 6 6-6 6" stroke="currentColor" strokeWidth="1.8" />
+    </svg>
+  );
+}
+
+function PlayIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M8 5.7c0-.8.9-1.3 1.6-.9l9.1 6.1c.6.4.6 1.2 0 1.6l-9.1 6.1c-.7.4-1.6-.1-1.6-.9V5.7Z" />
+    </svg>
+  );
+}
+
+function LandingPage({ onStartCare, onRunDemo }: LandingPageProps) {
+  const [scrolled, setScrolled] = useState(false);
+  const [previewTab, setPreviewTab] = useState("Intake");
+
+  useEffect(() => {
+    const updateScroll = () => setScrolled(window.scrollY > 12);
+    updateScroll();
+    window.addEventListener("scroll", updateScroll, { passive: true });
+    const handleShortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        onStartCare();
+      }
+    };
+    window.addEventListener("keydown", handleShortcut);
+    return () => {
+      window.removeEventListener("scroll", updateScroll);
+      window.removeEventListener("keydown", handleShortcut);
+    };
+  }, [onStartCare]);
+
+  return (
+    <div className="landing-page">
+      <div className="landing-backdrop" aria-hidden="true">
+        <div className="landing-grid" />
+        <div className="landing-glow landing-glow-top" />
+        <div className="landing-glow landing-glow-bottom" />
+      </div>
+
+      <nav className={`landing-nav${scrolled ? " is-scrolled" : ""}`} aria-label="Main navigation">
+        <div className="landing-nav-inner">
+          <a className="landing-brand" href="#home" aria-label="Zenkai home">
+            <span className="brand-symbol" aria-hidden="true">Z</span>
+            <span>Zenkai <small>AI</small></span>
+          </a>
+          <div className="landing-nav-links">
+            <button type="button" className="nav-plain" onClick={onStartCare}>Care Navigator</button>
+            <a href="#how-it-works">How It Works</a>
+            <a href="#innovation">Capabilities</a>
+          </div>
+          <button type="button" className="nav-cta" onClick={onStartCare}>
+            Start Care Intake <ArrowIcon />
+          </button>
+        </div>
+      </nav>
+
+      <main id="home">
+        <section className="hero-section">
+          <div className="hero-content">
+            <Reveal>
+              <div className="hero-kicker">
+                <span className="status-dot" />
+                PRIVATE, HUMAN-CENTRED CARE NAVIGATION
+              </div>
+              <h1>
+                Compassionate elder care
+                <span className="hero-gradient">guided by private AI</span>
+              </h1>
+            </Reveal>
+            <Reveal delay={90}>
+              <p className="hero-description">
+                Navigate post-hospital recovery, home nursing, and senior living in minutes.
+                Voice-first. 100% local &amp; private. No complex forms.
+              </p>
+            </Reveal>
+            <Reveal delay={160}>
+              <div className="hero-actions">
+                <button type="button" className="button-primary" onClick={onStartCare}>
+                  Start Care Navigation — It&apos;s Free <ArrowIcon />
+                </button>
+                <button type="button" className="button-secondary" onClick={onRunDemo}>
+                  <PlayIcon /> Watch Guided Demo
+                </button>
+              </div>
+            </Reveal>
+            <Reveal delay={220}>
+              <p className="keyboard-hint">
+                Press <kbd>⌘</kbd> + <kbd>K</kbd> or speak directly with your microphone
+              </p>
+            </Reveal>
+            <Reveal delay={280}>
+              <div className="trust-strip">
+                <p>Supporting Indian care pathways across</p>
+                <div className="trust-tags">
+                  <span>Post-Stroke Rehab</span>
+                  <span>24x7 Home Nursing</span>
+                  <span>Dementia &amp; Memory Care</span>
+                  <span>Assisted Senior Living</span>
+                  <span>Palliative Support</span>
+                </div>
+              </div>
+            </Reveal>
+          </div>
+        </section>
+
+        <section className="preview-section" aria-labelledby="preview-title">
+          <Reveal className="section-heading centered">
+            <p className="section-eyebrow">The Navigator</p>
+            <h2 id="preview-title">Empathetic guidance.<br /><span>Clinical precision.</span></h2>
+          </Reveal>
+
+          <Reveal className="macbook-wrap" delay={100}>
+            <div className="macbook-shadow" />
+            <div className="mac-screen">
+              <div className="mac-camera"><span /></div>
+              <div className="mac-menubar">
+                <div className="mac-brand"><span className="mini-mark">Z</span> Zenkai</div>
+                <div className="mac-tabs" role="tablist" aria-label="Navigator preview">
+                  {["Intake", "Providers", "Referrals"].map((tab) => (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={previewTab === tab}
+                      className={previewTab === tab ? "active" : ""}
+                      key={tab}
+                      onClick={() => setPreviewTab(tab)}
+                    >
+                      {tab}
+                    </button>
+                  ))}
+                </div>
+                <span className="local-badge"><span /> 100% Local AI</span>
+              </div>
+              <div className="browser-bar">
+                <div className="traffic-lights" aria-hidden="true"><i /><i /><i /></div>
+                <div className="browser-address"><span>⌑</span> zenkai.care/navigate</div>
+                <span className="browser-menu" aria-hidden="true">•••</span>
+              </div>
+              <div className="preview-app">
+                <aside className="preview-sidebar">
+                  <div className="preview-side-brand"><span className="mini-mark">Z</span><strong>ZENKAI</strong></div>
+                  <p className="side-label">CARE WORKSPACE</p>
+                  <span className="side-link selected">◉ <span>New intake</span></span>
+                  <span className="side-link">⌂ <span>Care pathways</span></span>
+                  <span className="side-link">▤ <span>Referral summary</span></span>
+                  <div className="privacy-note"><span>✦</span><div><strong>Private by design</strong><small>Local AI session</small></div></div>
+                </aside>
+                <div className="preview-content">
+                  <div className="preview-content-top">
+                    <div><small>CARE NAVIGATION / INTAKE</small><h3>{previewTab === "Intake" ? "A clear next step, together." : previewTab === "Providers" ? "Care options near Kothrud" : "A structured handoff"}</h3></div>
+                    <span className="demo-status"><i /> SAMPLE CASE</span>
+                  </div>
+                  {previewTab === "Intake" ? (
+                    <>
+                      <div className="preview-message">
+                        <span className="assistant-avatar">Z</span>
+                        <p>I can help you explore care after your father&apos;s stroke. What kind of support would feel most helpful right now?</p>
+                      </div>
+                      <div className="case-card">
+                        <div className="case-card-heading"><span>TRIAGE SNAPSHOT</span><span className="case-tag">POST-HOSPITAL</span></div>
+                        <div className="case-details">
+                          <div><small>CARE RECIPIENT</small><strong>76-year-old father</strong></div>
+                          <div><small>LOCATION</small><strong>Kothrud, Pune · 411038</strong></div>
+                          <div><small>CARE NEED</small><strong>Home nursing + Marathi physio</strong></div>
+                          <div><small>MONTHLY BUDGET</small><strong>₹35,000</strong></div>
+                        </div>
+                        <div className="match-summary"><span className="match-check">✓</span><strong>3 sample providers matched</strong><small>Profiles shown are fictional demo data</small></div>
+                      </div>
+                    </>
+                  ) : previewTab === "Providers" ? (
+                    <div className="preview-provider-list">
+                      {["Post-Stroke Home Nursing", "Geriatric Neuro-Rehab", "Marathi Physiotherapy"].map((service, index) => (
+                        <article key={service}><span className="provider-number">0{index + 1}</span><div><strong>{service}</strong><small>Kothrud area · Sample listing · Marathi / Hindi / English</small></div><b>₹{index === 0 ? "24k+" : "900+"}</b></article>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="preview-referral">
+                      <div className="referral-check">✓</div>
+                      <h4>Referral summary ready</h4>
+                      <p>Care needs, language preferences, location, and budget are gathered in one clear handoff.</p>
+                      <span>SIMULATED REFERRAL · NO PROVIDER CONTACTED</span>
+                    </div>
+                  )}
+                  <div className="preview-composer"><span>Tell Zenkai what matters most...</span><span className="composer-mic">◉</span><span className="composer-send">↑</span></div>
+                </div>
+              </div>
+              <div className="mac-hinge" />
+            </div>
+            <div className="mac-base"><span /></div>
+            <p className="preview-caption">A private, guided experience. Sample listings are fictional and referrals are simulated.</p>
+          </Reveal>
+        </section>
+
+        <section className="challenge-section" aria-labelledby="challenge-title">
+          <div className="challenge-frame" />
+          <div className="section-inner">
+            <Reveal className="section-heading centered">
+              <div className="section-pill"><i /> THE CHALLENGE <i /></div>
+              <h2 id="challenge-title">Why Current Elder-Care<br /><span>Navigation Falls Short</span></h2>
+              <p>Families deserve a clearer, calmer way to find the right support.</p>
+            </Reveal>
+            <div className="challenge-grid">
+              {challenges.map((item, index) => (
+                <Reveal key={item.title} delay={index * 100}>
+                  <article className={`challenge-card tone-${item.tone}`}>
+                    <div className="card-number"><span>0{index + 1}</span><i /></div>
+                    <h3>{item.title}</h3>
+                    <p>{item.description}</p>
+                    <div className="stat-block"><strong>{item.stat}</strong><span>{item.label}</span></div>
+                  </article>
+                </Reveal>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section id="how-it-works" className="steps-section" aria-labelledby="steps-title">
+          <div className="section-inner">
+            <Reveal className="section-heading steps-heading">
+              <div className="section-pill light"><i /> HOW IT WORKS</div>
+              <h2 id="steps-title">Three Steps to<br /><span>an Informed Care Choice</span></h2>
+              <p>From first conversation to a structured next step—without complicated forms.</p>
+            </Reveal>
+            <div className="steps-list">
+              <div className="steps-rail" />
+              {steps.map((step, index) => (
+                <Reveal key={step.title} delay={index * 120}>
+                  <article className={`step-card step-offset-${index}`}>
+                    <span className="step-marker" style={{ backgroundColor: step.color }}>{`0${index + 1}`}</span>
+                    <div className="step-copy"><h3>{step.title}</h3><p>{step.description}</p></div>
+                    <span className="step-arrow"><ArrowIcon /></span>
+                  </article>
+                </Reveal>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section id="innovation" className="innovation-section" aria-labelledby="innovation-title">
+          <div className="innovation-frame" />
+          <div className="section-inner">
+            <Reveal className="section-heading centered">
+              <div className="section-pill dark"><i /> INNOVATION <i /></div>
+              <h2 id="innovation-title">What Makes Zenkai<br /><span>Different</span></h2>
+              <p>Thoughtful technology for real-world family care decisions.</p>
+            </Reveal>
+            <div className="innovation-grid">
+              {innovations.map((feature, index) => (
+                <Reveal key={feature.title} delay={index * 70}>
+                  <article className={`innovation-card accent-${feature.color}`}>
+                    <div className="card-number"><span>0{index + 1}</span><i /></div>
+                    <h3>{feature.title}</h3>
+                    <p>{feature.description}</p>
+                    <span className="feature-tag">{feature.tag}</span>
+                  </article>
+                </Reveal>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section className="toolkit-section" aria-labelledby="toolkit-title">
+          <div className="section-inner">
+            <Reveal className="section-heading centered">
+              <div className="section-pill toolkit-pill"><i /> COMPLETE TOOLKIT</div>
+              <h2 id="toolkit-title">Clinical-Grade Care<br /><span>Navigation</span></h2>
+              <p>Every part of the journey, in one simple workspace.</p>
+            </Reveal>
+            <div className="toolkit-grid">
+              {toolkit.map((item, index) => (
+                <Reveal key={item} delay={index * 45} className={index === 0 || index === 7 ? "toolkit-featured" : ""}>
+                  <article className={`toolkit-card toolkit-${index}`}>
+                    <span className="toolkit-icon" aria-hidden="true">{["✦", "◉", "◔", "⌖", "文", "▤", "◫", "↗"][index]}</span>
+                    <div><span className="toolkit-index">0{index + 1}</span><h3>{item}</h3></div>
+                  </article>
+                </Reveal>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section className="bottom-cta">
+          <div className="cta-glow" aria-hidden="true" />
+          <Reveal className="cta-content">
+            <span className="cta-tag">Free for families <i /> Zero registration required</span>
+            <h2>Ready to Find the<br />Right Care?</h2>
+            <p>Start a guided voice or text consultation with Zenkai and match sample elder-care options in minutes.</p>
+            <div className="hero-actions">
+              <button type="button" className="button-primary cta-primary" onClick={onStartCare}>
+                Launch Care Assistant <ArrowIcon />
+              </button>
+              <button type="button" className="button-secondary cta-secondary" onClick={onRunDemo}>
+                <PlayIcon /> Run Live Demo
+              </button>
+            </div>
+          </Reveal>
+        </section>
+      </main>
+
+      <footer className="landing-footer">
+        <div className="footer-main">
+          <div className="footer-brand">
+            <a className="landing-brand" href="#home"><span className="brand-symbol">Z</span><span>Zenkai</span></a>
+            <p>Privacy-first AI elder-care navigation and provider referral system.</p>
+          </div>
+          <div className="footer-links">
+            <h3>Explore</h3>
+            <button type="button" onClick={onStartCare}>Care Navigator</button>
+            <a href="#how-it-works">How It Works</a>
+            <a href="#innovation">Capabilities</a>
+            <button type="button" onClick={onRunDemo}>Guided Demo</button>
+          </div>
+          <div className="footer-built">
+            <h3>Built With</h3>
+            <div className="built-tags">
+              {["React 19", "Vite", "FastAPI", "PostgreSQL 16", "Ollama LLaMA 3.2", "Web Speech API"].map((tag) => <span key={tag}>{tag}</span>)}
+            </div>
+          </div>
+        </div>
+        <div className="footer-bottom"><span>© 2026 Zenkai. AI-Powered Elder-Care Navigation System.</span><span>Private by design <i /> Made for families</span></div>
+      </footer>
+    </div>
+  );
+}
+
+export default LandingPage;
