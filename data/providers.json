@@ -1,0 +1,1543 @@
+[
+  {
+    "id": "provider_001",
+    "name": "Sahyog Stroke Home Nursing Pune",
+    "provider_type": "home_care",
+    "address": {
+      "street": "101, Pune care district",
+      "city": "Pune",
+      "state": "MH",
+      "postal_code": "411038",
+      "latitude": 18.507,
+      "longitude": 73.807
+    },
+    "care_levels": [
+      "home_care",
+      "skilled_nursing"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 24000,
+      "monthly_max": 35000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 3000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-20-4101-0001."
+  },
+  {
+    "id": "provider_002",
+    "name": "Aarogya Neuro-Rehab Kothrud",
+    "provider_type": "home_care",
+    "address": {
+      "street": "102, Pune care district",
+      "city": "Pune",
+      "state": "MH",
+      "postal_code": "411038",
+      "latitude": 18.502,
+      "longitude": 73.815
+    },
+    "care_levels": [
+      "home_care"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 18000,
+      "monthly_max": 30000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 3000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-20-4101-0002. Typical geriatric physiotherapy rate ₹1,200 per session."
+  },
+  {
+    "id": "provider_003",
+    "name": "Sparsh Memory Support Baner",
+    "provider_type": "memory_care",
+    "address": {
+      "street": "103, Pune care district",
+      "city": "Pune",
+      "state": "MH",
+      "postal_code": "411045",
+      "latitude": 18.559,
+      "longitude": 73.787
+    },
+    "care_levels": [
+      "memory_care",
+      "assisted_living"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": true,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 48000,
+      "monthly_max": 78000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation",
+      "private_rooms"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 6500,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-20-4101-0003."
+  },
+  {
+    "id": "provider_004",
+    "name": "Sukoon Dementia Day and Respite Care",
+    "provider_type": "memory_care",
+    "address": {
+      "street": "104, Pune care district",
+      "city": "Pune",
+      "state": "MH",
+      "postal_code": "411045",
+      "latitude": 18.565,
+      "longitude": 73.78
+    },
+    "care_levels": [
+      "memory_care",
+      "respite_care"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": true,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 36000,
+      "monthly_max": 62000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation",
+      "private_rooms"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 6500,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-20-4101-0004."
+  },
+  {
+    "id": "provider_005",
+    "name": "Anand Senior Living Pune Central",
+    "provider_type": "assisted_living",
+    "address": {
+      "street": "105, Pune care district",
+      "city": "Pune",
+      "state": "MH",
+      "postal_code": "411001",
+      "latitude": 18.528,
+      "longitude": 73.875
+    },
+    "care_levels": [
+      "assisted_living"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 52000,
+      "monthly_max": 85000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation",
+      "private_rooms"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 7000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-20-4101-0005."
+  },
+  {
+    "id": "provider_006",
+    "name": "Sneh Old-Age Home Camp",
+    "provider_type": "assisted_living",
+    "address": {
+      "street": "106, Pune care district",
+      "city": "Pune",
+      "state": "MH",
+      "postal_code": "411001",
+      "latitude": 18.516,
+      "longitude": 73.879
+    },
+    "care_levels": [
+      "assisted_living",
+      "respite_care"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 32000,
+      "monthly_max": 58000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation",
+      "private_rooms"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 7000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-20-4101-0006."
+  },
+  {
+    "id": "provider_007",
+    "name": "Karuna Palliative Home Support",
+    "provider_type": "hospice",
+    "address": {
+      "street": "107, Pune care district",
+      "city": "Pune",
+      "state": "MH",
+      "postal_code": "411028",
+      "latitude": 18.501,
+      "longitude": 73.935
+    },
+    "care_levels": [
+      "hospice",
+      "home_care"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": false
+    },
+    "pricing": {
+      "monthly_min": 22000,
+      "monthly_max": 42000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 2500,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-20-4101-0007."
+  },
+  {
+    "id": "provider_008",
+    "name": "Swasthya Chronic Care Hadapsar",
+    "provider_type": "home_care",
+    "address": {
+      "street": "108, Pune care district",
+      "city": "Pune",
+      "state": "MH",
+      "postal_code": "411028",
+      "latitude": 18.5,
+      "longitude": 73.928
+    },
+    "care_levels": [
+      "home_care",
+      "hospice"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 26000,
+      "monthly_max": 44000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 3000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-20-4101-0008."
+  },
+  {
+    "id": "provider_009",
+    "name": "Prerna Geriatric Physiotherapy Centre",
+    "provider_type": "home_care",
+    "address": {
+      "street": "109, Pune care district",
+      "city": "Pune",
+      "state": "MH",
+      "postal_code": "411004",
+      "latitude": 18.506,
+      "longitude": 73.832
+    },
+    "care_levels": [
+      "home_care"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 18000,
+      "monthly_max": 28000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 3000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-20-4101-0009. Typical geriatric physiotherapy rate ₹900 per session."
+  },
+  {
+    "id": "provider_010",
+    "name": "Saksham 24x7 Nursing and Rehab",
+    "provider_type": "skilled_nursing",
+    "address": {
+      "street": "110, Pune care district",
+      "city": "Pune",
+      "state": "MH",
+      "postal_code": "411004",
+      "latitude": 18.512,
+      "longitude": 73.84
+    },
+    "care_levels": [
+      "skilled_nursing",
+      "home_care"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": true,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 42000,
+      "monthly_max": 72000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 6000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-20-4101-0010."
+  },
+  {
+    "id": "provider_011",
+    "name": "Jeevan Jyot Home Nursing Andheri",
+    "provider_type": "home_care",
+    "address": {
+      "street": "111, Mumbai care district",
+      "city": "Mumbai",
+      "state": "MH",
+      "postal_code": "400053",
+      "latitude": 19.136,
+      "longitude": 72.829
+    },
+    "care_levels": [
+      "home_care",
+      "skilled_nursing"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 28000,
+      "monthly_max": 46000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 3000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-22-5101-0001."
+  },
+  {
+    "id": "provider_012",
+    "name": "Asha Neuro Physiotherapy Andheri",
+    "provider_type": "home_care",
+    "address": {
+      "street": "112, Mumbai care district",
+      "city": "Mumbai",
+      "state": "MH",
+      "postal_code": "400053",
+      "latitude": 19.128,
+      "longitude": 72.835
+    },
+    "care_levels": [
+      "home_care"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 20000,
+      "monthly_max": 34000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 3000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-22-5101-0002. Typical geriatric physiotherapy rate ₹1,100 per session."
+  },
+  {
+    "id": "provider_013",
+    "name": "Saanjh Memory Care Powai",
+    "provider_type": "memory_care",
+    "address": {
+      "street": "113, Mumbai care district",
+      "city": "Mumbai",
+      "state": "MH",
+      "postal_code": "400076",
+      "latitude": 19.118,
+      "longitude": 72.905
+    },
+    "care_levels": [
+      "memory_care",
+      "assisted_living"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": true,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 56000,
+      "monthly_max": 85000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation",
+      "private_rooms"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 6500,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-22-5101-0003."
+  },
+  {
+    "id": "provider_014",
+    "name": "Nirmal Senior Living Powai",
+    "provider_type": "assisted_living",
+    "address": {
+      "street": "114, Mumbai care district",
+      "city": "Mumbai",
+      "state": "MH",
+      "postal_code": "400076",
+      "latitude": 19.122,
+      "longitude": 72.91
+    },
+    "care_levels": [
+      "assisted_living"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 52000,
+      "monthly_max": 84000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation",
+      "private_rooms"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 7000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-22-5101-0004."
+  },
+  {
+    "id": "provider_015",
+    "name": "Aadhar Palliative Care Bandra",
+    "provider_type": "hospice",
+    "address": {
+      "street": "115, Mumbai care district",
+      "city": "Mumbai",
+      "state": "MH",
+      "postal_code": "400050",
+      "latitude": 19.06,
+      "longitude": 72.836
+    },
+    "care_levels": [
+      "hospice",
+      "home_care"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": false
+    },
+    "pricing": {
+      "monthly_min": 24000,
+      "monthly_max": 44000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 2500,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-22-5101-0005."
+  },
+  {
+    "id": "provider_016",
+    "name": "Samvedna Geriatric Rehab Bandra",
+    "provider_type": "home_care",
+    "address": {
+      "street": "116, Mumbai care district",
+      "city": "Mumbai",
+      "state": "MH",
+      "postal_code": "400050",
+      "latitude": 19.055,
+      "longitude": 72.829
+    },
+    "care_levels": [
+      "home_care"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 22000,
+      "monthly_max": 36000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 3000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-22-5101-0006. Typical geriatric physiotherapy rate ₹1,300 per session."
+  },
+  {
+    "id": "provider_017",
+    "name": "Seva Senior Residence Thane",
+    "provider_type": "assisted_living",
+    "address": {
+      "street": "117, Thane care district",
+      "city": "Thane",
+      "state": "MH",
+      "postal_code": "400601",
+      "latitude": 19.197,
+      "longitude": 72.972
+    },
+    "care_levels": [
+      "assisted_living",
+      "respite_care"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 38000,
+      "monthly_max": 68000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation",
+      "private_rooms"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 7000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-22-5101-0007."
+  },
+  {
+    "id": "provider_018",
+    "name": "Nayi Disha Home Nursing Thane",
+    "provider_type": "skilled_nursing",
+    "address": {
+      "street": "118, Thane care district",
+      "city": "Thane",
+      "state": "MH",
+      "postal_code": "400601",
+      "latitude": 19.205,
+      "longitude": 72.98
+    },
+    "care_levels": [
+      "skilled_nursing",
+      "home_care"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": true,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 38000,
+      "monthly_max": 72000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 6000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-22-5101-0008."
+  },
+  {
+    "id": "provider_019",
+    "name": "Sampoorna Stroke Nursing Indiranagar",
+    "provider_type": "skilled_nursing",
+    "address": {
+      "street": "119, Bengaluru care district",
+      "city": "Bengaluru",
+      "state": "KA",
+      "postal_code": "560038",
+      "latitude": 12.978,
+      "longitude": 77.64
+    },
+    "care_levels": [
+      "skilled_nursing",
+      "home_care"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": true,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 42000,
+      "monthly_max": 74000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 6000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-80-6101-0001."
+  },
+  {
+    "id": "provider_020",
+    "name": "Sparsha Neuro Physiotherapy Indiranagar",
+    "provider_type": "home_care",
+    "address": {
+      "street": "120, Bengaluru care district",
+      "city": "Bengaluru",
+      "state": "KA",
+      "postal_code": "560038",
+      "latitude": 12.973,
+      "longitude": 77.645
+    },
+    "care_levels": [
+      "home_care"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 20000,
+      "monthly_max": 34000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 3000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-80-6101-0002. Typical geriatric physiotherapy rate ₹1,250 per session."
+  },
+  {
+    "id": "provider_021",
+    "name": "Manasa Memory Care Koramangala",
+    "provider_type": "memory_care",
+    "address": {
+      "street": "121, Bengaluru care district",
+      "city": "Bengaluru",
+      "state": "KA",
+      "postal_code": "560034",
+      "latitude": 12.935,
+      "longitude": 77.623
+    },
+    "care_levels": [
+      "memory_care",
+      "assisted_living"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": true,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 50000,
+      "monthly_max": 82000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation",
+      "private_rooms"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 6500,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-80-6101-0003."
+  },
+  {
+    "id": "provider_022",
+    "name": "Shantidhama Senior Living Koramangala",
+    "provider_type": "assisted_living",
+    "address": {
+      "street": "122, Bengaluru care district",
+      "city": "Bengaluru",
+      "state": "KA",
+      "postal_code": "560034",
+      "latitude": 12.929,
+      "longitude": 77.62
+    },
+    "care_levels": [
+      "assisted_living"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 44000,
+      "monthly_max": 78000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation",
+      "private_rooms"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 7000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-80-6101-0004."
+  },
+  {
+    "id": "provider_023",
+    "name": "Sahara Palliative Home Care Hauz Khas",
+    "provider_type": "hospice",
+    "address": {
+      "street": "123, New Delhi care district",
+      "city": "New Delhi",
+      "state": "DL",
+      "postal_code": "110016",
+      "latitude": 28.548,
+      "longitude": 77.205
+    },
+    "care_levels": [
+      "hospice",
+      "home_care"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": false
+    },
+    "pricing": {
+      "monthly_min": 24000,
+      "monthly_max": 46000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 2500,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-11-7101-0001."
+  },
+  {
+    "id": "provider_024",
+    "name": "Aarambh Geriatric Nursing South Delhi",
+    "provider_type": "home_care",
+    "address": {
+      "street": "124, New Delhi care district",
+      "city": "New Delhi",
+      "state": "DL",
+      "postal_code": "110016",
+      "latitude": 28.552,
+      "longitude": 77.212
+    },
+    "care_levels": [
+      "home_care",
+      "skilled_nursing"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 26000,
+      "monthly_max": 42000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 3000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-11-7101-0002."
+  },
+  {
+    "id": "provider_025",
+    "name": "Aastha Senior Living Gurugram",
+    "provider_type": "assisted_living",
+    "address": {
+      "street": "125, Gurugram care district",
+      "city": "Gurugram",
+      "state": "HR",
+      "postal_code": "122002",
+      "latitude": 28.459,
+      "longitude": 77.039
+    },
+    "care_levels": [
+      "assisted_living"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 46000,
+      "monthly_max": 82000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation",
+      "private_rooms"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 7000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-11-7101-0003."
+  },
+  {
+    "id": "provider_026",
+    "name": "Umang Dementia and Memory Support",
+    "provider_type": "memory_care",
+    "address": {
+      "street": "126, Gurugram care district",
+      "city": "Gurugram",
+      "state": "HR",
+      "postal_code": "122002",
+      "latitude": 28.465,
+      "longitude": 77.045
+    },
+    "care_levels": [
+      "memory_care",
+      "assisted_living"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": true,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 48000,
+      "monthly_max": 84000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation",
+      "private_rooms"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 6500,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-11-7101-0004."
+  },
+  {
+    "id": "provider_027",
+    "name": "Sahyadri Post-Stroke Nursing Kothrud",
+    "provider_type": "home_care",
+    "address": {
+      "street": "127, Pune care district",
+      "city": "Pune",
+      "state": "MH",
+      "postal_code": "411038",
+      "latitude": 18.509,
+      "longitude": 73.811
+    },
+    "care_levels": [
+      "home_care",
+      "skilled_nursing"
+    ],
+    "supports": {
+      "bathing": true,
+      "dressing": true,
+      "toileting": true,
+      "mobility": true,
+      "medication_management": true,
+      "memory_support": false,
+      "two_person_transfer": false,
+      "overnight_supervision": true
+    },
+    "pricing": {
+      "monthly_min": 25000,
+      "monthly_max": 35000,
+      "entrance_fee": 0
+    },
+    "payment_options": [
+      "private_pay",
+      "health_insurance",
+      "pension"
+    ],
+    "languages": [
+      "Marathi",
+      "Hindi",
+      "English"
+    ],
+    "amenities": [
+      "transportation"
+    ],
+    "referral": {
+      "eligible": true,
+      "estimated_bounty": 3000,
+      "requirements": "Family consent and provider acceptance"
+    },
+    "quality": {
+      "rating": 0.0,
+      "review_count": 0,
+      "license_status": "unverified_for_demo"
+    },
+    "service_area_km": 30,
+    "notes": "Synthetic sample listing. Contact: +91-20-4101-0011. Typical geriatric physiotherapy rate ₹1,200 per session."
+  }
+]
