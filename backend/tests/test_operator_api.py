@@ -56,4 +56,17 @@ def test_operator_session_view_includes_lead_score_and_referral_value(client: Te
     assert payload["lead_category"] == "highly_qualified"
     assert len(payload["transcript"]) >= 10
     assert len(payload["matches"]) >= 1
-    assert payload["matches"][0]["estimated_referral_value"] > 0
+    assert "estimated_referral_value" not in payload["matches"][0]
+
+
+def test_operator_endpoint_fails_closed_in_production_without_auth0(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_ENV", "production")
+    clear_settings_cache()
+
+    response = client.get("/operator/sessions/not-a-real-session")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Staff authentication is not configured"

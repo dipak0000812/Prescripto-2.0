@@ -3,7 +3,7 @@ from pathlib import Path
 
 from app.matching.engine import match_providers
 from app.models.intake import IntakeRecord
-from app.models.provider import ProviderRecord
+from app.models.provider import ProviderRecord, ProviderReferral
 
 
 def _load_providers() -> list[ProviderRecord]:
@@ -61,3 +61,25 @@ def test_match_explanations_include_strengths() -> None:
     results = match_providers(_pune_demo_intake(), _load_providers(), limit=1)
     assert results
     assert results[0].strengths
+
+
+def test_referral_value_and_eligibility_do_not_change_provider_ranking() -> None:
+    providers = _load_providers()[:2]
+    providers[0] = providers[0].model_copy(
+        update={"referral": ProviderReferral(eligible=True, estimated_bounty=900000)}
+    )
+    providers[1] = providers[1].model_copy(
+        update={"referral": ProviderReferral(eligible=False, estimated_bounty=0)}
+    )
+    original = match_providers(_pune_demo_intake(), providers, limit=2)
+
+    providers[0] = providers[0].model_copy(
+        update={"referral": ProviderReferral(eligible=False, estimated_bounty=0)}
+    )
+    providers[1] = providers[1].model_copy(
+        update={"referral": ProviderReferral(eligible=True, estimated_bounty=900000)}
+    )
+    changed = match_providers(_pune_demo_intake(), providers, limit=2)
+
+    assert [match.provider_id for match in changed] == [match.provider_id for match in original]
+    assert [match.score for match in changed] == [match.score for match in original]

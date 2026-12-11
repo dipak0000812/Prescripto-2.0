@@ -1,0 +1,14 @@
+services:
+  backend:
+    build:
+      args:
+        INSTALL_TELEPHONY: "true"
+    env_file:
+      - .env
+    environment:
+      ENABLE_TELEPHONY: "true"
+      PUBLIC_DEMO_MODE: "false"
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:?Set TWILIO_ACCOUNT_SID in .env}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:?Set TWILIO_AUTH_TOKEN in .env}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?Set PUBLIC_BASE_URL in .env}
+      PUBLIC_WEBSOCKET_URL: ${PUBLIC_WEBSOCKET_URL:?Set PUBLIC_WEBSOCKET_URL in .env}

@@ -1,3 +1,5 @@
+import { getRuntimeConfig } from "./runtimeConfig";
+
 export function isPublicDemoMode(): boolean {
-  return import.meta.env.VITE_PUBLIC_DEMO === "true";
+  return getRuntimeConfig().publicDemo ?? import.meta.env.VITE_PUBLIC_DEMO === "true";
 }

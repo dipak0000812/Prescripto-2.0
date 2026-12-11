@@ -1,97 +1,72 @@
-# Matching & Referrals
+# Matching and referrals
 
-## Care-type recommender
+## Care-type guidance
 
-Before provider matching, Zenkai suggests a **primary care type** with alternatives and plain-language rationale.
+Before matching, Zenkai suggests a primary care type and alternatives from
+intake signals. This is navigation guidance, not a medical diagnosis or care
+plan; families should confirm clinical needs with a qualified professional.
 
-| Signal | Typical recommendation |
-|--------|------------------------|
-| Terminal / comfort-focused | Hospice |
-| High medical complexity | Skilled nursing |
-| Memory concerns + supervision | Memory care |
-| ADL help, prefers home | Home care |
-| Cannot live alone safely | Assisted living |
+## Provider eligibility and ranking
 
-Implementation: `backend/app/agent/care_recommender.py`
+Production matching includes only provider listings that are both active and
+manually verified by an authorized Zenkai reviewer. The 27 bundled catalogue entries are synthetic sample data. They are explicitly
+tagged **Synthetic sample · not verified** wherever shown, are never promoted to
+verified records by seeding, and are excluded from matching in production unless
+the application is explicitly running in public demo mode.
+An application does not become public until a reviewer records how the
+organization's registration was checked.
 
-**Important:** Recommendations are navigation guidance, not diagnosis. Disclaimers are embedded in conversation prompts.
+Hard filters exclude listings that are unavailable, exceed the stated budget,
+do not provide the requested care type or language, violate a deal-breaker, or
+fall outside the configured service radius. Location is currently estimated
+from PIN-code prefixes; it is not a geocoded route distance.
 
-## Provider matching engine
+Remaining matches are ranked with hand-set care, budget, location, availability,
+preference, and quality factors. The weights are not learned or validated against
+caregiver choices. Provider rating/quality fields in sample data are fictional.
+Referral eligibility and referral payments are not score inputs, and referral
+economics are not returned in match results. A match score is a heuristic, not
+an accuracy, clinical-suitability, or outcome measure.
 
-Two-stage deterministic matching in `backend/app/matching/engine.py`.
+Run the offline sensitivity analysis from `backend`:
 
-### Stage 1 — Hard filters
-
-Exclude providers that fail essential requirements:
-
-- Minimum price above caller's hard budget max
-- Does not provide requested care type
-- Outside geographic radius (PIN-prefix based approximation, in km)
-- Language preference not supported
-- Stated deal-breakers
-
-### Stage 2 — Weighted scoring (0–100)
-
-| Category | Weight |
-|----------|--------|
-| Care capability fit | 35% |
-| Budget fit | 20% |
-| Location fit | 15% |
-| Availability fit | 10% |
-| Personal preferences | 10% |
-| Quality signals | 5% |
-| Referral viability | 5% |
-
-Referral bounty **does not** override care suitability — it contributes only 5% after hard filters pass.
-
-### Match explanations
-
-Each result includes:
-
-- `strengths` — caller-facing reasons (e.g. "Offers memory support")
-- `concerns` — uncertainties (e.g. "Private room availability not verified")
-- Internal `estimated_referral_value` — for operator view, not shown to callers in M1 UI
-
-Returns top **3** matches by default.
-
-## Provider seed data
-
-18 synthetic providers in `data/providers.json` covering:
-
-- Home care, assisted living, memory care, skilled nursing, hospice, respite
-- Synthetic geography across Pune, Mumbai, Bengaluru, and Delhi NCR for the guided demo
-- Price, language, amenity, and capability variation
-
-Loaded into Postgres on first session via `load_providers_from_seed()`.
-
-## Referral flow (mock)
-
-```mermaid
-flowchart LR
-    Match[Top 1-3 matches shown] --> Select[User selects provider]
-    Select --> Pending[referrals.status = pending]
-    Pending --> Confirm[POST confirm-referral]
-    Confirm --> Done[status = mock_complete]
+```bash
+python -m evaluation.matching_sensitivity
 ```
 
-Requirements for confirmation:
+It uses the synthetic catalogue and demonstrates ranking sensitivity only. It
+does not validate matching quality. See [matching-sensitivity.md](matching-sensitivity.md).
 
-- Provider previously selected
-- `consent.consent_to_contact === true`
+## Provider onboarding and review
 
-No live provider API calls — referral is logged in Postgres for demo purposes.
+Provider staff submit organization contact details, service coverage, language,
+pricing, and registration references through the provider application page.
+The application is private to the applicant and authorized reviewers. Zenkai
+does not automatically verify licenses or upload documents; staff must verify
+the registration against an appropriate issuing source and record their review
+notes before approving. Rejected or pending applications cannot appear in
+family matches.
 
-## Testing
+## Staff-assisted referral
 
-- `tests/test_matching_engine.py` — Pune demo scenario, budget filter, explanations
-- `tests/test_care_recommender.py` — hospice, home care, memory care rules
-- `tests/test_provider_models.py` — seed file validity (≥15 providers, type variety)
+1. A family selects a currently matched provider.
+2. The family explicitly consents to sharing the relevant care summary and
+   contact details with that provider.
+3. In production, the caller's Indian mobile number must be verified through
+   Twilio Verify. This verifies control of that phone number, not identity,
+   medical authority, or legal capacity.
+4. The referral enters the restricted staff queue as
+   `pending_operator_review`. No provider is contacted automatically.
+5. A staff member contacts the provider and records each status transition.
+   `submitted_to_provider` means the staff member has actually handed off the
+   consented summary; it is not an email, API, or appointment confirmation.
 
-## Future work
+Every submitted referral includes an audit event. Staff can move referrals
+through `contacted_provider`, `submitted_to_provider`, `provider_accepted`,
+`provider_declined`, `completed`, or `cancelled`, subject to server-enforced
+transitions. No provider-side login or automated institution integration is
+implemented in this pilot.
 
-- Live provider inventory feeds
-- Distance calculation via geocoding (currently PIN-prefix centroid heuristic)
-- Separate caller-facing vs operator-facing match views
-- Referral attribution and CRM handoff
-
-See [roadmap.md](roadmap.md).
+The local development flow may record `mock_complete` for demo purposes. It
+does not contact an institution. Production startup requires Auth0, PostgreSQL,
+local Ollama, Alembic, and Twilio Verify configuration.

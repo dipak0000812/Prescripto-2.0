@@ -6,57 +6,73 @@ Zenkai M2 lets callers dial a Twilio number and talk to the same intake engine a
 
 - Twilio account with a voice-capable phone number
 - [ngrok](https://ngrok.com/) or Cloudflare Tunnel (Twilio needs a public HTTPS/WSS URL)
-- Ollama running locally (optional but recommended)
-- Backend telephony extras installed:
+- Docker Desktop and a running Zenkai Compose stack
+- A root `.env` containing the Twilio credentials and public URLs below
 
-```bash
-cd backend
-pip install -e '.[telephony]'
-```
-
-On Apple Silicon, the telephony extra includes MLX Whisper support required by Pipecat on macOS.
+The ordinary Docker image does not include telephony dependencies. Use the telephony Compose
+override, which builds the backend with the optional telephony extra and passes the root `.env`
+into that service. The default web stack remains unchanged when this override is not used.
 
 ## Configure `.env`
 
-```bash
+```dotenv
 ENABLE_TELEPHONY=true
 TWILIO_ACCOUNT_SID=AC...
 TWILIO_AUTH_TOKEN=...
-TWILIO_PHONE_NUMBER=+912048550190
+TWILIO_PHONE_NUMBER=+E164_NUMBER_FROM_TWILIO
 PUBLIC_BASE_URL=https://YOUR-TUNNEL.ngrok-free.app
 PUBLIC_WEBSOCKET_URL=wss://YOUR-TUNNEL.ngrok-free.app/twilio/media
+PUBLIC_DEMO_MODE=false
 ```
 
-`PUBLIC_BASE_URL` is used for Twilio signature validation. It must match the URL Twilio calls (your tunnel hostname, not `localhost`).
+`TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN` come from Twilio Console → Account Info. Buy or
+activate a real Voice-capable number under Phone Numbers → Manage → Buy a number, then copy it
+from Active Numbers in E.164 format. Number availability and regulatory requirements vary by
+country; see [Twilio's India voice guidelines](https://www.twilio.com/en-us/guidelines/in/voice).
+The sample Zenkai contact number is not a Twilio number.
 
-## Start the stack
+`PUBLIC_BASE_URL` and `PUBLIC_WEBSOCKET_URL` come from your tunnel's public HTTPS forwarding
+hostname. `PUBLIC_BASE_URL` must match the public host Twilio calls, without a trailing slash.
+Use `wss://` for the WebSocket URL. The account SID, Auth Token, and webhook URLs must not be
+committed or pasted into public issues.
+
+## Start the stack and expose the API
+
+From the repository root, build and start the optional telephony-enabled backend:
 
 ```bash
-docker compose up -d postgres ollama ollama-model
-./scripts/telephony-dev.sh   # backend on :8001 with telephony hints
+docker compose -f docker-compose.yml -f docker-compose.telephony.yml up -d --build
 ```
 
-In another terminal, expose port 8001:
+The override requires `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `PUBLIC_BASE_URL`, and
+`PUBLIC_WEBSOCKET_URL` to be set in `.env`. The base Compose configuration and its default backend
+image are not changed by using the regular `docker compose up -d` command.
+
+The Compose API is mapped to host port 8002 by default. In another terminal, start ngrok:
 
 ```bash
-ngrok http 8001
+ngrok http 8002
 ```
 
-Copy the ngrok HTTPS hostname into `PUBLIC_BASE_URL` and `PUBLIC_WEBSOCKET_URL`, then restart the backend.
+Leave ngrok running. If the assigned hostname changes, update both public URL values and both
+Twilio webhooks, then recreate the backend with the telephony Compose command above.
 
-## Twilio console
+## Configure the Twilio number
 
 On your Twilio phone number:
 
 | Setting | Value |
 |---------|-------|
-| **A call comes in** | Webhook `POST` → `https://YOUR-TUNNEL/twilio/voice` |
-| **Call status changes** | Webhook `POST` → `https://YOUR-TUNNEL/twilio/status` |
+| **A call comes in** | Webhook `POST` → `https://YOUR-TUNNEL.ngrok-free.app/twilio/voice` |
+| **Call status changes** | Webhook `POST` → `https://YOUR-TUNNEL.ngrok-free.app/twilio/status` |
+
+`PUBLIC_BASE_URL` is used for Twilio signature validation. Validation fails closed if the Auth
+Token or Twilio request-validation dependency is missing.
 
 ## What happens on a call
 
 1. Twilio hits `POST /twilio/voice` → Zenkai creates a session + call record and returns `<Connect><Stream>` TwiML.
-2. Twilio opens `WS /twilio/media` → Pipecat pipeline starts.
+2. Twilio opens `WSS /twilio/media` → Pipecat pipeline starts.
 3. Zenkai speaks the greeting (Piper TTS).
 4. Caller speech → Whisper STT → `process_user_message()` → Piper speaks the reply.
 5. Transcript and intake land in Postgres; operator view works the same as web sessions.

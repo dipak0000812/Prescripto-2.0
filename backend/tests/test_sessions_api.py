@@ -48,6 +48,13 @@ def test_create_session_returns_greeting(client: TestClient) -> None:
     assert payload["session_id"]
     assert payload["state"] == "GREETING"
     assert "Zenkai" in payload["greeting"]
+    cookie_name = f"zenkai_session_{payload['session_id']}"
+    capability = client.cookies.get(cookie_name)
+    assert capability
+    assert capability not in response.text
+    set_cookie = response.headers["set-cookie"].lower()
+    assert "httponly" in set_cookie
+    assert "samesite=lax" in set_cookie
 
 
 def test_send_message_advances_state(client: TestClient) -> None:
@@ -73,3 +80,28 @@ def test_get_session_returns_messages(client: TestClient) -> None:
     payload = response.json()
     assert len(payload["messages"]) >= 2
     assert payload["completion_percent"] >= 0
+
+
+def test_session_data_is_not_available_without_its_capability_cookie(
+    client: TestClient,
+) -> None:
+    session = client.post("/sessions").json()
+    session_id = session["session_id"]
+    client.cookies.clear()
+
+    response = client.get(f"/sessions/{session_id}")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Session not found or access denied"
+
+
+def test_capability_cookie_is_scoped_to_its_session(client: TestClient) -> None:
+    first_session = client.post("/sessions").json()
+    second_session = client.post("/sessions").json()
+    client.cookies.delete(f"zenkai_session_{first_session['session_id']}")
+
+    first_response = client.get(f"/sessions/{first_session['session_id']}")
+
+    assert first_response.status_code == 404
+    assert first_response.json()["detail"] == "Session not found or access denied"
+    assert client.get(f"/sessions/{second_session['session_id']}").status_code == 200

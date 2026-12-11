@@ -84,4 +84,25 @@ def test_provider_seed_refreshes_existing_database_records() -> None:
         refreshed = session.get(ProviderRecordORM, seed_entry["id"])
         assert refreshed is not None
         assert refreshed.name == seed_entry["name"]
-        assert refreshed.payload_json["address"]["postal_code"] == seed_entry["address"]["postal_code"]
+        assert (
+            refreshed.payload_json["address"]["postal_code"]
+            == seed_entry["address"]["postal_code"]
+        )
+        assert refreshed.verification_status == "demo"
+        assert refreshed.verified_at is None
+
+
+def test_seeded_provider_catalogue_is_tagged_synthetic_not_verified() -> None:
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    with Session(engine) as session:
+        assert load_providers_from_seed(session) == 27
+        seeded = session.query(ProviderRecordORM).all()
+
+    assert len(seeded) == 27
+    assert all(provider.verification_status == "demo" for provider in seeded)
+    assert all(provider.verified_at is None for provider in seeded)

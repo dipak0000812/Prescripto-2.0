@@ -1,13 +1,13 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class ProviderAddress(BaseModel):
-    street: str
+    street: str = ""
     city: str
     state: str
-    postal_code: str
-    latitude: float
-    longitude: float
+    postal_code: str = Field(pattern=r"^[1-9][0-9]{5}$")
+    latitude: float | None = None
+    longitude: float | None = None
 
 
 class ProviderSupports(BaseModel):
@@ -22,9 +22,15 @@ class ProviderSupports(BaseModel):
 
 
 class ProviderPricing(BaseModel):
-    monthly_min: int
-    monthly_max: int
+    monthly_min: int = Field(ge=0)
+    monthly_max: int = Field(ge=0)
     entrance_fee: int = 0
+
+    @model_validator(mode="after")
+    def validate_range(self) -> "ProviderPricing":
+        if self.monthly_max < self.monthly_min:
+            raise ValueError("monthly_max must be greater than or equal to monthly_min")
+        return self
 
 
 class ProviderAvailability(BaseModel):

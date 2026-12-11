@@ -50,12 +50,22 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        INSTALL_TELEPHONY: ${INSTALL_TELEPHONY:-false}
     environment:
       APP_ENV: ${APP_ENV:-development}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-zenkai}:${POSTGRES_PASSWORD:-zenkai}@postgres:5432/${POSTGRES_DB:-zenkai}
       LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_MODEL: ${GROQ_MODEL:-llama-3.1-8b-instant}
+      AUTH0_DOMAIN: ${AUTH0_DOMAIN:-}
+      AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:-}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_PHONE_NUMBER: ${TWILIO_PHONE_NUMBER:-}
+      TWILIO_VERIFY_SERVICE_SID: ${TWILIO_VERIFY_SERVICE_SID:-}
+      ENABLE_TELEPHONY: ${ENABLE_TELEPHONY:-false}
+      SESSION_ACCESS_TTL_HOURS: ${SESSION_ACCESS_TTL_HOURS:-168}
       OLLAMA_BASE_URL: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
       ENABLE_OLLAMA: ${ENABLE_OLLAMA:-true}
@@ -63,6 +73,10 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       PUBLIC_DEMO_MODE: ${PUBLIC_DEMO_MODE:-false}
       DEMO_MAX_MESSAGES_PER_SESSION: ${DEMO_MAX_MESSAGES_PER_SESSION:-50}
+      SEED_DEMO_PROVIDERS: ${SEED_DEMO_PROVIDERS:-true}
+      REDACT_LOGS: ${REDACT_LOGS:-true}
+      ENABLE_TRANSCRIPT_PERSISTENCE: ${ENABLE_TRANSCRIPT_PERSISTENCE:-true}
+      TRANSCRIPT_RETENTION_DAYS: ${TRANSCRIPT_RETENTION_DAYS:-7}
     ports:
       - "127.0.0.1:${BACKEND_HOST_PORT:-8002}:8000"
     depends_on:
@@ -90,6 +104,11 @@ services:
       dockerfile: Dockerfile
       args:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://127.0.0.1:${BACKEND_HOST_PORT:-8002}}
+        VITE_PUBLIC_DEMO: ${VITE_PUBLIC_DEMO:-false}
+        VITE_CONTACT_PHONE: ${VITE_CONTACT_PHONE:-}
+        VITE_AUTH0_DOMAIN: ${VITE_AUTH0_DOMAIN:-}
+        VITE_AUTH0_CLIENT_ID: ${VITE_AUTH0_CLIENT_ID:-}
+        VITE_AUTH0_AUDIENCE: ${VITE_AUTH0_AUDIENCE:-}
     ports:
       - "127.0.0.1:5173:80"
     depends_on:

@@ -471,7 +471,137 @@ textarea {
 .provider-card-header {
   display: flex;
   justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
   margin-bottom: 8px;
+}
+
+.provider-card-header strong {
+  color: #172033;
+}
+
+.listing-status {
+  flex: 0 0 auto;
+  padding: 5px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.listing-verified {
+  color: #166534;
+  background: #dcfce7;
+}
+
+.listing-demo {
+  color: #9a3412;
+  background: #ffedd5;
+}
+
+.provider-location,
+.provider-languages {
+  margin: 5px 0;
+  color: #64748b;
+  font-size: 0.86rem;
+  text-transform: capitalize;
+}
+
+.provider-pricing {
+  margin: 8px 0;
+  color: #0f172a;
+  font-weight: 750;
+}
+
+.provider-caveat {
+  margin: 8px 0;
+  color: #92400e;
+  font-size: 0.82rem;
+}
+
+.referral-consent-card {
+  border-color: rgba(194, 65, 12, 0.32);
+}
+
+.referral-consent-card > p:not(.portal-kicker) {
+  margin: 8px 0 14px;
+  color: #64748b;
+}
+
+.share-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 16px 0;
+  color: #334155;
+  font-size: 0.88rem;
+}
+
+.share-consent input {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: #c2410c;
+}
+
+.referral-consent-card > button,
+.contact-verification button {
+  min-height: 40px;
+  padding: 9px 15px;
+  border: 0;
+  border-radius: 999px;
+  color: white;
+  background: #c2410c;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+}
+
+.referral-consent-card > button:disabled,
+.contact-verification button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.contact-verification {
+  margin: 16px 0;
+  padding: 14px;
+  border-radius: 14px;
+  background: #f8fafc;
+}
+
+.contact-verification h3 {
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+}
+
+.contact-verification p,
+.local-verification-note,
+.verified-hint {
+  margin: 6px 0 10px;
+  color: #64748b;
+  font-size: 0.84rem;
+}
+
+.verification-code-row {
+  display: flex;
+  gap: 8px;
+}
+
+.verification-code-row input {
+  width: 130px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  font: inherit;
+}
+
+.verified-hint {
+  color: #166534;
+  font-weight: 700;
 }
 
 .error {
@@ -487,6 +617,27 @@ textarea {
   color: #7c2d12;
   font-size: 0.92rem;
   line-height: 1.45;
+}
+
+.privacy-disclosure {
+  margin: 0 24px;
+  padding: 12px 16px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  border-radius: 12px;
+  color: #475569;
+  background: rgba(255, 255, 255, 0.86);
+  font-size: 0.86rem;
+}
+
+.privacy-disclosure summary {
+  color: #334155;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.privacy-disclosure p {
+  margin-top: 10px;
+  line-height: 1.55;
 }
 
 .demo-simulation-note {

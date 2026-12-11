@@ -1,26 +1,126 @@
-from contextlib import asynccontextmanager
+import asyncio
+import json
+import logging
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app.api.demo import router as demo_router
+from app.api.family_profiles import router as family_profiles_router
+from app.api.family_profiles import session_router as saved_profile_session_router
 from app.api.operator import router as operator_router
+from app.api.providers import admin_router as provider_admin_router
+from app.api.providers import router as provider_applications_router
+from app.api.referrals import router as referral_admin_router
 from app.api.sessions import router as sessions_router
+from app.api.staff_access import router as staff_access_router
 from app.api.twilio import router as twilio_router
 from app.config import get_settings
 from app.db.database import get_session_factory, init_db
+from app.services.notifications import deliver_pending_notifications
 from app.services.provider_loader import load_providers_from_seed
+from app.services.session_retention import (
+    delete_expired_family_profiles,
+    delete_expired_sessions,
+)
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
+
+
+def _delete_expired_sessions() -> int:
+    runtime_settings = get_settings()
+    with get_session_factory()() as db:
+        deleted_count = delete_expired_sessions(
+            db,
+            retention_days=runtime_settings.transcript_retention_days,
+        )
+        deleted_profiles = delete_expired_family_profiles(db)
+        db.commit()
+        if deleted_count or deleted_profiles:
+            logger.info(
+                "Deleted expired family data",
+                extra={
+                    "session_count": deleted_count,
+                    "saved_profile_count": deleted_profiles,
+                },
+            )
+        return deleted_count
+
+
+async def _session_retention_worker() -> None:
+    while True:
+        await asyncio.sleep(24 * 60 * 60)
+        try:
+            await asyncio.to_thread(_delete_expired_sessions)
+        except Exception:
+            logger.exception("Session retention cleanup failed")
+
+
+def _deliver_notifications() -> int:
+    runtime_settings = get_settings()
+    with get_session_factory()() as db:
+        return deliver_pending_notifications(db, settings=runtime_settings)
+
+
+async def _notification_worker() -> None:
+    while True:
+        try:
+            delivered_count = await asyncio.to_thread(_deliver_notifications)
+            if delivered_count:
+                logger.info(
+                    "Delivered transactional notifications",
+                    extra={"notification_count": delivered_count},
+                )
+        except Exception:
+            logger.exception("Transactional notification delivery failed")
+        await asyncio.sleep(15)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    runtime_settings = get_settings()
+    runtime_settings.validate_production_settings()
+    if (
+        runtime_settings.app_env.strip().lower() == "production"
+        and runtime_settings.enable_telephony
+    ):
+        from app.voice.availability import telephony_pipeline_available
+
+        if not telephony_pipeline_available():
+            raise RuntimeError(
+                "Telephony is enabled but optional dependencies are missing; "
+                "build with INSTALL_TELEPHONY=true"
+            )
     init_db()
     with get_session_factory()() as db:
-        load_providers_from_seed(db)
+        if runtime_settings.should_seed_demo_providers:
+            load_providers_from_seed(db)
         db.commit()
-    yield
+    retention_task = None
+    notification_task = None
+    if runtime_settings.app_env.strip().lower() == "production":
+        _delete_expired_sessions()
+        retention_task = asyncio.create_task(_session_retention_worker())
+    if (
+        runtime_settings.enable_email_notifications
+        and runtime_settings.app_env.strip().lower() != "test"
+    ):
+        notification_task = asyncio.create_task(_notification_worker())
+    try:
+        yield
+    finally:
+        if retention_task is not None:
+            retention_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await retention_task
+        if notification_task is not None:
+            notification_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await notification_task
 
 
 app = FastAPI(title="Zenkai", version="0.1.0", lifespan=lifespan)
@@ -34,11 +134,42 @@ app.add_middleware(
 )
 
 app.include_router(sessions_router)
+app.include_router(family_profiles_router)
+app.include_router(saved_profile_session_router)
 app.include_router(demo_router)
 app.include_router(operator_router)
+app.include_router(provider_applications_router)
+app.include_router(provider_admin_router)
+app.include_router(referral_admin_router)
+app.include_router(staff_access_router)
 app.include_router(twilio_router)
 
 
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "zenkai"}
+
+
+@app.get("/runtime-config.js", include_in_schema=False)
+def runtime_config() -> Response:
+    runtime_settings = get_settings()
+    config = {
+        "apiBaseUrl": "",
+        "auth0Domain": runtime_settings.vite_auth0_domain or runtime_settings.auth0_domain,
+        "auth0ClientId": runtime_settings.vite_auth0_client_id,
+        "auth0Audience": runtime_settings.vite_auth0_audience
+        or runtime_settings.auth0_audience,
+        "contactPhone": runtime_settings.vite_contact_phone,
+        "publicDemo": runtime_settings.public_demo_mode,
+    }
+    script = "window.__ZENKAI_CONFIG__ = " + json.dumps(config).replace("<", "\\u003c") + ";"
+    return Response(
+        content=script,
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if frontend_dist.is_dir():
+    app.mount("/", StaticFiles(directory=frontend_dist, html=True), name="frontend")

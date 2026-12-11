@@ -5,18 +5,16 @@ hosted language model (Groq). Patient intake extraction remains rule-based in th
 `ENABLE_OLLAMA=false` avoids sending intake data to a hosted extraction model.
 
 ## 1. Neon PostgreSQL
-
 1. Create a Neon project and database.
 2. Copy the Postgres connection string. Set it as Render's `DATABASE_URL` secret; the backend
    accepts standard `postgresql://` and `postgresql+asyncpg://` URLs and uses its synchronous
    `psycopg` driver internally.
-3. Keep the connection string private.
 
+3. Keep the connection string private.
 The Render startup runs the checked-in Alembic migration and loads the provider seed on each
 process start. Seed IDs are upserted, so restarts do not create duplicate providers.
 
 ## 2. Render API
-
 1. Create a Render Blueprint from the repository root using [`render.yaml`](../render.yaml).
 2. Set `DATABASE_URL` to the Neon connection string, `GROQ_API_KEY` to a Groq API key, and
    `CORS_ORIGINS` to the exact Vercel origin (for example `https://zenkai.example`).

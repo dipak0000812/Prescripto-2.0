@@ -10,13 +10,19 @@ from app.config import Settings
 async def validate_twilio_request(request: Request, settings: Settings) -> dict[str, str]:
     form = await request.form()
     payload = {key: str(value) for key, value in form.items()}
-    if not settings.twilio_auth_token:
-        return payload
+    if not settings.twilio_auth_token.strip():
+        raise HTTPException(
+            status_code=503,
+            detail="Twilio webhook verification is not configured",
+        )
 
     try:
         from twilio.request_validator import RequestValidator
-    except ImportError:
-        return payload
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Twilio request validation dependency is not installed",
+        ) from exc
 
     validator = RequestValidator(settings.twilio_auth_token)
     signature = request.headers.get("X-Twilio-Signature", "")

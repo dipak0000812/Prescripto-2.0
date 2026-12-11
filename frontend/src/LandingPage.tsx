@@ -1,9 +1,20 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  deleteSavedFamilyProfiles,
+  resumeFamilyProfile,
+  startFamilyProfileResume,
+  verifyFamilyProfileResume,
+} from "./api";
+import type { ResumedSession, SavedFamilyProfileSummary } from "./api";
 import "./LandingPage.css";
 
 type LandingPageProps = {
   onStartCare: () => void;
   onRunDemo: () => void;
+  onProviderApply: () => void;
+  onStaffPortal: () => void;
+  onResumeSession: (session: ResumedSession) => void;
+  allowProfileResume: boolean;
 };
 
 const challenges = [
@@ -49,7 +60,7 @@ const steps = [
   {
     title: "One-Click Structured Referral",
     description:
-      "Generate a clear clinical intake summary and submit a simulated referral to the care provider you choose.",
+      "With your consent and verified contact, send a structured referral request to Zenkai's care-navigation team for provider handoff.",
     color: "#f97316",
   },
 ];
@@ -159,9 +170,36 @@ function PlayIcon() {
   );
 }
 
-function LandingPage({ onStartCare, onRunDemo }: LandingPageProps) {
+function LandingPage({
+  onStartCare,
+  onRunDemo,
+  onProviderApply,
+  onStaffPortal,
+  onResumeSession,
+  allowProfileResume,
+}: LandingPageProps) {
   const [scrolled, setScrolled] = useState(false);
   const [previewTab, setPreviewTab] = useState("Intake");
+  const [resumeOpen, setResumeOpen] = useState(false);
+  const [resumePhone, setResumePhone] = useState("");
+  const [resumeCode, setResumeCode] = useState("");
+  const [resumeToken, setResumeToken] = useState<string | null>(null);
+  const [savedProfiles, setSavedProfiles] = useState<SavedFamilyProfileSummary[]>([]);
+  const [resumeMessage, setResumeMessage] = useState("");
+  const [resumeError, setResumeError] = useState<string | null>(null);
+  const [resumeLoading, setResumeLoading] = useState(false);
+  const [profileDeleted, setProfileDeleted] = useState(false);
+
+  function closeResumeDialog() {
+    setResumeOpen(false);
+    setResumePhone("");
+    setResumeCode("");
+    setResumeToken(null);
+    setSavedProfiles([]);
+    setResumeMessage("");
+    setResumeError(null);
+    setProfileDeleted(false);
+  }
 
   useEffect(() => {
     const updateScroll = () => setScrolled(window.scrollY > 12);
@@ -179,6 +217,81 @@ function LandingPage({ onStartCare, onRunDemo }: LandingPageProps) {
       window.removeEventListener("keydown", handleShortcut);
     };
   }, [onStartCare]);
+
+  async function requestResumeCode() {
+    setResumeLoading(true);
+    setResumeError(null);
+    try {
+      const result = await startFamilyProfileResume(resumePhone);
+      setResumeMessage(result.message);
+    } catch (cause) {
+      setResumeError(cause instanceof Error ? cause.message : "Unable to request a code");
+    } finally {
+      setResumeLoading(false);
+    }
+  }
+
+  async function verifyResumeCode() {
+    setResumeLoading(true);
+    setResumeError(null);
+    try {
+      const result = await verifyFamilyProfileResume(resumePhone, resumeCode.trim());
+      if (!result.verified) {
+        setResumeError(
+          "The code could not be verified, or no active saved profile was found. Check the number and code.",
+        );
+        return;
+      }
+      if (!result.resume_token || result.profiles.length === 0) {
+        setResumeError("No unexpired saved profile was found for this number.");
+        return;
+      }
+      setResumeToken(result.resume_token);
+      setSavedProfiles(result.profiles);
+      setResumeMessage("Choose the saved profile you want to use.");
+    } catch (cause) {
+      setResumeError(cause instanceof Error ? cause.message : "Unable to verify this number");
+    } finally {
+      setResumeLoading(false);
+    }
+  }
+
+  async function openSavedProfile(profile: SavedFamilyProfileSummary) {
+    if (!resumeToken) {
+      setResumeError("Your verification expired. Start again to request a new code.");
+      return;
+    }
+    setResumeLoading(true);
+    setResumeError(null);
+    try {
+      const session = await resumeFamilyProfile(profile.profile_id, resumeToken);
+      closeResumeDialog();
+      onResumeSession(session);
+    } catch (cause) {
+      setResumeError(cause instanceof Error ? cause.message : "Unable to resume this profile");
+    } finally {
+      setResumeLoading(false);
+    }
+  }
+
+  async function deleteSavedProfiles() {
+    if (!resumeToken || !window.confirm("Delete all saved care-profile data for this number?")) {
+      return;
+    }
+    setResumeLoading(true);
+    setResumeError(null);
+    try {
+      await deleteSavedFamilyProfiles(resumeToken);
+      setSavedProfiles([]);
+      setResumeToken(null);
+      setResumeMessage("Saved profile data has been deleted.");
+      setProfileDeleted(true);
+    } catch (cause) {
+      setResumeError(cause instanceof Error ? cause.message : "Unable to delete saved profiles");
+    } finally {
+      setResumeLoading(false);
+    }
+  }
 
   return (
     <div className="landing-page">
@@ -198,6 +311,7 @@ function LandingPage({ onStartCare, onRunDemo }: LandingPageProps) {
             <button type="button" className="nav-plain" onClick={onStartCare}>Care Navigator</button>
             <a href="#how-it-works">How It Works</a>
             <a href="#innovation">Capabilities</a>
+            <button type="button" className="nav-plain" onClick={onProviderApply}>For Providers</button>
           </div>
           <button type="button" className="nav-cta" onClick={onStartCare}>
             Start Care Intake <ArrowIcon />
@@ -239,6 +353,20 @@ function LandingPage({ onStartCare, onRunDemo }: LandingPageProps) {
                 Press <kbd>⌘</kbd> + <kbd>K</kbd> or speak directly with your microphone
               </p>
             </Reveal>
+            {allowProfileResume ? (
+              <Reveal delay={250}>
+                <button
+                  type="button"
+                  className="resume-profile-link"
+                  onClick={() => {
+                    setResumeOpen(true);
+                    setResumeError(null);
+                  }}
+                >
+                  Returning family? Resume a saved profile
+                </button>
+              </Reveal>
+            ) : null}
             <Reveal delay={280}>
               <div className="trust-strip">
                 <p>Supporting Indian care pathways across</p>
@@ -460,16 +588,150 @@ function LandingPage({ onStartCare, onRunDemo }: LandingPageProps) {
             <a href="#how-it-works">How It Works</a>
             <a href="#innovation">Capabilities</a>
             <button type="button" onClick={onRunDemo}>Guided Demo</button>
+            <button type="button" onClick={onProviderApply}>Provider onboarding</button>
+            <button type="button" onClick={onStaffPortal}>Staff portal</button>
           </div>
           <div className="footer-built">
             <h3>Built With</h3>
             <div className="built-tags">
-              {["React 19", "Vite", "FastAPI", "PostgreSQL 16", "Ollama LLaMA 3.2", "Web Speech API"].map((tag) => <span key={tag}>{tag}</span>)}
+              {["React 19", "Vite", "FastAPI", "PostgreSQL 16", "Ollama LLaMA 3.2", "Auth0", "Web Speech API"].map((tag) => <span key={tag}>{tag}</span>)}
             </div>
           </div>
         </div>
         <div className="footer-bottom"><span>© 2026 Zenkai. AI-Powered Elder-Care Navigation System.</span><span>Private by design <i /> Made for families</span></div>
       </footer>
+      {resumeOpen ? (
+        <div
+          className="resume-dialog-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !resumeLoading) {
+              closeResumeDialog();
+            }
+          }}
+        >
+          <section
+            className="resume-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="resume-dialog-title"
+          >
+            <button
+              type="button"
+              className="resume-dialog-close"
+              aria-label="Close"
+              disabled={resumeLoading}
+              onClick={closeResumeDialog}
+            >
+              ×
+            </button>
+            <p className="section-eyebrow">PRIVATE PROFILE ACCESS</p>
+            <h2 id="resume-dialog-title">Resume your care profile</h2>
+            <p>
+              Verify the mobile number used when saving. Your previous conversation is not restored;
+              only your saved care details are used to start a fresh visit.
+            </p>
+            <label>
+              Indian mobile number
+              <input
+                autoComplete="tel"
+                inputMode="tel"
+                value={resumePhone}
+                onChange={(event) => setResumePhone(event.target.value)}
+                disabled={Boolean(resumeToken)}
+                placeholder="+91 98765 43210"
+              />
+            </label>
+            {profileDeleted ? (
+              <>
+                <p className="resume-dialog-message">{resumeMessage}</p>
+                <button
+                  type="button"
+                  className="button-secondary"
+                  onClick={closeResumeDialog}
+                >
+                  Done
+                </button>
+              </>
+            ) : !resumeToken ? (
+              <>
+                <button
+                  type="button"
+                  className="button-primary"
+                  onClick={() => void requestResumeCode()}
+                  disabled={resumeLoading || resumePhone.trim().length < 10}
+                >
+                  Send verification code
+                </button>
+                {resumeMessage ? <p className="resume-dialog-message">{resumeMessage}</p> : null}
+                {resumeMessage ? (
+                  <label>
+                    SMS verification code
+                    <input
+                      autoComplete="one-time-code"
+                      inputMode="numeric"
+                      maxLength={10}
+                      value={resumeCode}
+                      onChange={(event) => setResumeCode(event.target.value)}
+                    />
+                  </label>
+                ) : null}
+                {resumeMessage ? (
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    onClick={() => void verifyResumeCode()}
+                    disabled={resumeLoading || !resumeCode.trim()}
+                  >
+                    Verify and continue
+                  </button>
+                ) : null}
+              </>
+            ) : (
+              <div className="saved-profile-options">
+                {savedProfiles.map((profile) => (
+                  <article key={profile.profile_id}>
+                    <div>
+                      <strong>
+                        {profile.recipient_age ? `Age ${profile.recipient_age}` : "Care profile"}
+                        {profile.city ? ` · ${profile.city}` : ""}
+                      </strong>
+                      <p>
+                        {profile.care_types.join(", ") || "Care needs saved"}
+                        {profile.postal_code ? ` · PIN ${profile.postal_code}` : ""}
+                      </p>
+                      <small>
+                        Expires {new Date(profile.expires_at).toLocaleDateString("en-IN")}
+                      </small>
+                    </div>
+                    <button
+                      type="button"
+                      className="button-primary"
+                      disabled={resumeLoading}
+                      onClick={() => void openSavedProfile(profile)}
+                    >
+                      Use profile
+                    </button>
+                  </article>
+                ))}
+                <button
+                  type="button"
+                  className="resume-delete-button"
+                  disabled={resumeLoading}
+                  onClick={() => void deleteSavedProfiles()}
+                >
+                  Delete saved profile data
+                </button>
+              </div>
+            )}
+            {resumeLoading ? <p role="status">Please wait…</p> : null}
+            {resumeError ? <p className="resume-dialog-error" role="alert">{resumeError}</p> : null}
+            <p className="resume-dialog-footnote">
+              Saved profiles expire after 90 days. Each new visit asks for fresh consent before
+              storing details, contacting you, or sharing information with a provider.
+            </p>
+          </section>
+        </div>
+      ) : null}
     </div>
   );
 }

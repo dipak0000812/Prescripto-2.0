@@ -228,6 +228,8 @@ uses PIN code `411038` and a stated monthly budget of ₹35,000. The script is i
 | [Matching and referrals](docs/matching-and-referrals.md) | Ranking, explanations, and simulated referral flow |
 | [API reference](docs/api.md) | HTTP endpoints and payloads |
 | [Deployment guide](docs/deploy-public-demo.md) | Render, Vercel, Neon, and Groq configuration |
+| [Pilot deployment](docs/pilot-deployment.md) | Private Ollama, Twilio Verify, Auth0, Resend, and real-family pilot requirements |
+| [Access and retention](docs/auth-and-access.md) | Guest sessions, 90-day saved profiles, Auth0 permissions, and notifications |
 | [Telephony](docs/telephony.md) | Optional Twilio/Pipecat setup and limitations |
 | [Roadmap](docs/roadmap.md) | Current project scope and known gaps |
 | [Security policy](SECURITY.md) | Demo safety and security reporting |
@@ -235,10 +237,12 @@ uses PIN code `411038` and a stated monthly budget of ₹35,000. The script is i
 
 ## Current Verification
 
-The backend suite was verified with **154 passing tests** while excluding
+The backend suite was verified with **205 passing tests** while excluding
 `tests/test_telephony_pipeline.py`, which needs the optional telephony dependencies. The frontend
-`npm run lint` and `npm run build` checks also passed. This is project-test evidence, not clinical
-validation, an independent security audit, or proof that a cloud deployment is operational.
+`npm run lint` and `npm run build` checks also passed; Vite reports an advisory that the main
+JavaScript bundle is just over 500 kB. These checks do not verify live Twilio or Resend delivery.
+This is project-test evidence, not clinical validation, an independent security audit, or proof
+that a cloud deployment is operational.
 
 ## Local Setup
 

@@ -1,39 +1,52 @@
-# Render API blueprint. Keep the repository root as the build context so the
-# backend can load the shared Indian provider/demo data under data/.
+# Evaluation deployment: one HTTPS origin serves both the SPA and API, avoiding
+# cross-site session-cookie issues. Synthetic providers and simulated referrals
+# are enabled only in this explicitly labeled demo mode.
 services:
   - type: web
-    name: zenkai-api
-    runtime: python
+    name: zenkai-evaluation
+    runtime: docker
     plan: free
-    buildCommand: pip install --upgrade pip && pip install -e ./backend
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    dockerContext: .
+    dockerfilePath: ./Dockerfile
     healthCheckPath: /health
     envVars:
-      - key: PYTHON_VERSION
-        value: "3.12.7"
       - key: APP_ENV
         value: production
       - key: LOG_LEVEL
         value: INFO
       - key: REDACT_LOGS
         value: "true"
+      - key: ENABLE_TRANSCRIPT_PERSISTENCE
+        value: "true"
+      - key: TRANSCRIPT_RETENTION_DAYS
+        value: "7"
       - key: LLM_PROVIDER
         value: groq
       - key: GROQ_MODEL
         value: llama-3.1-8b-instant
       - key: ENABLE_OLLAMA
         value: "false"
+      - key: GROQ_API_KEY
+        sync: false
       - key: PUBLIC_DEMO_MODE
         value: "true"
       - key: DEMO_MAX_MESSAGES_PER_SESSION
         value: "20"
+      - key: SEED_DEMO_PROVIDERS
+        value: "true"
       - key: ENABLE_TELEPHONY
         value: "false"
       - key: USE_ALEMBIC
         value: "true"
       - key: DATABASE_URL
         sync: false
-      - key: GROQ_API_KEY
+      - key: AUTH0_DOMAIN
         sync: false
-      - key: CORS_ORIGINS
+      - key: AUTH0_AUDIENCE
+        sync: false
+      - key: VITE_AUTH0_DOMAIN
+        sync: false
+      - key: VITE_AUTH0_CLIENT_ID
+        sync: false
+      - key: VITE_AUTH0_AUDIENCE
         sync: false

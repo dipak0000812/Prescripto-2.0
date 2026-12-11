@@ -1,10 +1,16 @@
-// Demo helpline; deployments may override it with their configured contact number.
+import { getRuntimeConfig } from "./runtimeConfig";
+
 export function contactPhoneE164(): string {
-  return import.meta.env.VITE_CONTACT_PHONE?.trim() || "+912048550190";
+  return (
+    getRuntimeConfig().contactPhone?.trim() ??
+    import.meta.env.VITE_CONTACT_PHONE?.trim() ??
+    ""
+  );
 }
 
 export function contactPhoneConfigured(): boolean {
-  return contactPhoneE164().replace(/\D/g, "").length >= 10;
+  const phone = contactPhoneE164();
+  return phone.replace(/\D/g, "").length >= 10;
 }
 
 export function formatContactPhone(e164: string): string {

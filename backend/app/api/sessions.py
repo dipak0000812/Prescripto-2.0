@@ -1,11 +1,14 @@
 import json
+from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.api.schemas import (
+    ConfirmReferralRequest,
+    ContactVerificationCodeRequest,
     CreateSessionResponse,
     SelectProviderRequest,
     SendMessageRequest,
@@ -19,8 +22,20 @@ from app.db.tables import (
     MatchRecordORM,
     MessageRecord,
     ReferralRecordORM,
+    SessionRecord,
 )
 from app.models.intake import IntakeRecord
+from app.security.session_access import (
+    issue_session_access,
+    require_session_access,
+    set_session_access_cookie,
+)
+from app.services.contact_verification import (
+    ContactVerificationUnavailable,
+    check_verification_code,
+    normalize_indian_phone,
+    send_verification_code,
+)
 from app.services.conversation import (
     complete_user_message_turn,
     confirm_referral,
@@ -32,18 +47,32 @@ from app.services.conversation import (
     stream_user_message_tokens,
 )
 from app.services.demo_limits import enforce_demo_session_message_cap
+from app.services.notifications import NotificationDeliveryError, notify_staff_of_referral
 from app.services.provider_loader import load_providers_from_seed
 from app.services.response_generation import finalize_assistant_reply
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 DbSession = Annotated[Session, Depends(get_db_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+SessionAccessDep = Annotated[SessionRecord, Depends(require_session_access)]
 
 
 @router.post("", response_model=CreateSessionResponse)
-def start_session(db: DbSession) -> CreateSessionResponse:
-    load_providers_from_seed(db)
+def start_session(
+    db: DbSession,
+    response: Response,
+    settings: SettingsDep,
+) -> CreateSessionResponse:
+    if settings.should_seed_demo_providers:
+        load_providers_from_seed(db)
     session = create_session(db)
+    access_token, _ = issue_session_access(session, settings=settings)
+    set_session_access_cookie(
+        response,
+        session_id=session.id,
+        token=access_token,
+        settings=settings,
+    )
     greeting = db.query(MessageRecord).filter_by(session_id=session.id, role="assistant").first()
     return CreateSessionResponse(
         session_id=session.id,
@@ -53,7 +82,11 @@ def start_session(db: DbSession) -> CreateSessionResponse:
 
 
 @router.get("/{session_id}", response_model=SessionDetailResponse)
-def read_session(session_id: str, db: DbSession) -> SessionDetailResponse:
+def read_session(
+    session_id: str,
+    db: DbSession,
+    _session_access: SessionAccessDep,
+) -> SessionDetailResponse:
     session = get_session(db, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -99,6 +132,7 @@ def read_session(session_id: str, db: DbSession) -> SessionDetailResponse:
         referral=(
             {"provider_id": referral.provider_id, "status": referral.status} if referral else None
         ),
+        contact_verified=session.phone_verified_at is not None,
     )
 
 
@@ -108,6 +142,7 @@ def send_message(
     payload: SendMessageRequest,
     db: DbSession,
     settings: SettingsDep,
+    _session_access: SessionAccessDep,
 ) -> SendMessageResponse:
     enforce_demo_session_message_cap(db, session_id, settings)
     try:
@@ -133,6 +168,7 @@ def stream_message(
     payload: SendMessageRequest,
     db: DbSession,
     settings: SettingsDep,
+    _session_access: SessionAccessDep,
 ) -> StreamingResponse:
     enforce_demo_session_message_cap(db, session_id, settings)
     try:
@@ -173,16 +209,150 @@ def choose_provider(
     session_id: str,
     payload: SelectProviderRequest,
     db: DbSession,
+    settings: SettingsDep,
+    _session_access: SessionAccessDep,
 ) -> dict:
     try:
-        return select_provider(db, session_id, payload.provider_id)
+        return select_provider(
+            db,
+            session_id,
+            payload.provider_id,
+            allow_demo=settings.app_env != "production" or settings.public_demo_mode,
+        )
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/{session_id}/contact-verification/start")
+def start_contact_verification(
+    session_id: str,
+    db: DbSession,
+    settings: SettingsDep,
+    session: SessionAccessDep,
+) -> dict:
+    if settings.public_demo_mode:
+        raise HTTPException(status_code=403, detail="Phone verification is disabled in demo mode")
+    if session.phone_verified_at is not None:
+        return {"sent": False, "verified": True}
+    if not settings.twilio_verification_configured:
+        raise HTTPException(status_code=503, detail="Phone verification is not configured")
+    if session.phone_verification_sent_count >= 3:
+        raise HTTPException(status_code=429, detail="Verification SMS limit reached")
+
+    now = datetime.now(UTC)
+    last_sent_at = session.phone_verification_last_sent_at
+    if last_sent_at is not None:
+        if last_sent_at.tzinfo is None:
+            last_sent_at = last_sent_at.replace(tzinfo=UTC)
+        seconds_since_last_send = (now - last_sent_at).total_seconds()
+        if seconds_since_last_send < 60:
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    f"Wait {int(60 - seconds_since_last_send)} seconds before requesting "
+                    "another code"
+                ),
+            )
+
+    intake = IntakeRecord.model_validate(session.intake.structured_json if session.intake else {})
+    if intake.consent.consent_to_contact is not True:
+        raise HTTPException(status_code=400, detail="Consent to contact is required")
+    if intake.consent.consent_to_store_information is not True:
+        raise HTTPException(status_code=400, detail="Consent to store information is required")
+    phone = normalize_indian_phone(intake.caller.phone or "")
+    if phone is None:
+        raise HTTPException(status_code=400, detail="Add a valid Indian mobile number first")
+    try:
+        send_verification_code(phone, settings=settings)
+    except ContactVerificationUnavailable as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="The verification service is temporarily unavailable",
+        ) from exc
+
+    session.phone_verification_last_sent_at = now
+    session.phone_verification_sent_count += 1
+    session.phone_verification_attempt_count = 0
+    db.flush()
+    return {
+        "sent": True,
+        "verified": False,
+        "masked_phone": f"******{phone[-4:]}",
+        "retry_after_seconds": 60,
+    }
+
+
+@router.post("/{session_id}/contact-verification/check")
+def check_contact_verification(
+    session_id: str,
+    payload: ContactVerificationCodeRequest,
+    db: DbSession,
+    settings: SettingsDep,
+    session: SessionAccessDep,
+) -> dict:
+    if settings.public_demo_mode:
+        raise HTTPException(status_code=403, detail="Phone verification is disabled in demo mode")
+    if session.phone_verified_at is not None:
+        return {"verified": True}
+    if not settings.twilio_verification_configured:
+        raise HTTPException(status_code=503, detail="Phone verification is not configured")
+    if session.phone_verification_sent_count == 0:
+        raise HTTPException(status_code=400, detail="Request a verification code first")
+    if session.phone_verification_attempt_count >= 5:
+        raise HTTPException(status_code=429, detail="Verification attempt limit reached")
+
+    intake = IntakeRecord.model_validate(session.intake.structured_json if session.intake else {})
+    phone = normalize_indian_phone(intake.caller.phone or "")
+    if phone is None:
+        raise HTTPException(status_code=400, detail="Add a valid Indian mobile number first")
+    try:
+        verified = check_verification_code(phone, payload.code, settings=settings)
+    except ContactVerificationUnavailable as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="The verification service is temporarily unavailable",
+        ) from exc
+
+    session.phone_verification_attempt_count += 1
+    if verified:
+        session.phone_verified_at = datetime.now(UTC)
+    db.flush()
+    return {
+        "verified": verified,
+        "attempts_remaining": max(0, 5 - session.phone_verification_attempt_count),
+    }
 
 
 @router.post("/{session_id}/confirm-referral")
-def submit_referral(session_id: str, db: DbSession) -> dict:
+def submit_referral(
+    session_id: str,
+    payload: ConfirmReferralRequest,
+    db: DbSession,
+    settings: SettingsDep,
+    session: SessionAccessDep,
+) -> dict:
     try:
-        return confirm_referral(db, session_id)
+        result = confirm_referral(
+            db,
+            session_id,
+            share_consent=payload.share_consent,
+            contact_verified=session.phone_verified_at is not None,
+            is_production=settings.app_env == "production" and not settings.public_demo_mode,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if result["status"] == "pending_operator_review":
+        referral = db.query(ReferralRecordORM).filter_by(session_id=session_id).one_or_none()
+        if referral is not None:
+            try:
+                notify_staff_of_referral(
+                    db,
+                    settings=settings,
+                    referral_id=referral.id,
+                )
+            except NotificationDeliveryError as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Referral notification could not be queued",
+                ) from exc
+    return result

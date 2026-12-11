@@ -5,9 +5,14 @@ from sqlalchemy.orm import Session
 
 from app.api.schemas import OperatorSessionResponse
 from app.db.database import get_db_session
+from app.security.auth0 import require_operator
 from app.services.operator_view import build_operator_session_view
 
-router = APIRouter(prefix="/operator", tags=["operator"])
+router = APIRouter(
+    prefix="/operator",
+    tags=["operator"],
+    dependencies=[Depends(require_operator)],
+)
 DbSession = Annotated[Session, Depends(get_db_session)]
 
 

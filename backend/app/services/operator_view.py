@@ -37,13 +37,6 @@ def build_operator_session_view(db: Session, session_id: str) -> OperatorSession
     )
     referral = db.query(ReferralRecordORM).filter_by(session_id=session_id).one_or_none()
 
-    selected_referral_value = None
-    if referral is not None:
-        for match in matches:
-            if match.get("provider_id") == referral.provider_id:
-                selected_referral_value = match.get("estimated_referral_value")
-                break
-
     return OperatorSessionResponse(
         session_id=session.id,
         state=session.current_state,
@@ -69,7 +62,6 @@ def build_operator_session_view(db: Session, session_id: str) -> OperatorSession
             {
                 "provider_id": referral.provider_id,
                 "status": referral.status,
-                "estimated_referral_value": selected_referral_value,
             }
             if referral
             else None

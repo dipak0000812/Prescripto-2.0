@@ -1,0 +1,743 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+
+import {
+  deactivateProvider,
+  getAdminProviders,
+  getAdminProviderApplications,
+  getAdminReferrals,
+  getMyProviderApplications,
+  getStaffAccess,
+  reviewProviderApplication,
+  submitProviderApplication,
+  updateAdminReferral,
+} from "./api";
+import type {
+  ProviderApplication,
+  ProviderApplicationSubmission,
+  ProviderListing,
+  ReferralQueueItem,
+} from "./api";
+import { useAuthSession } from "./authContext";
+import { isPublicDemoMode } from "./demoMode";
+import "./PortalPages.css";
+
+type PortalPageProps = { onBack: () => void };
+
+const initialForm = {
+  organization: "",
+  contactName: "",
+  email: "",
+  phone: "",
+  website: "",
+  licenseNumber: "",
+  licenseAuthority: "",
+  providerType: "home_care",
+  availability: "accepting_referrals",
+  street: "",
+  city: "",
+  state: "",
+  postalCode: "",
+  radius: "15",
+  careLevels: "",
+  monthlyMin: "",
+  monthlyMax: "",
+  paymentOptions: "",
+  languages: "",
+  amenities: "",
+  notes: "",
+};
+
+const supportOptions: Record<string, string> = {
+  bathing: "Bathing assistance",
+  dressing: "Dressing assistance",
+  toileting: "Toileting assistance",
+  mobility: "Mobility support",
+  medication_management: "Medication management",
+  memory_support: "Memory support",
+  two_person_transfer: "Two-person transfer",
+  overnight_supervision: "Overnight supervision",
+};
+
+const referralStatuses = [
+  "pending_operator_review",
+  "contacted_provider",
+  "submitted_to_provider",
+  "provider_accepted",
+  "provider_declined",
+  "completed",
+  "cancelled",
+];
+
+const nextReferralStatuses: Record<string, string[]> = {
+  pending_operator_review: ["contacted_provider", "cancelled"],
+  contacted_provider: ["submitted_to_provider", "cancelled"],
+  submitted_to_provider: [
+    "provider_accepted",
+    "provider_declined",
+    "completed",
+    "cancelled",
+  ],
+  provider_accepted: ["completed", "cancelled"],
+  provider_declined: ["cancelled"],
+};
+
+function splitList(value: string): string[] {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function PortalHeader({
+  title,
+  description,
+  onBack,
+  userName,
+  onLogout,
+}: {
+  title: string;
+  description: string;
+  onBack: () => void;
+  userName: string | null;
+  onLogout: () => void;
+}) {
+  return (
+    <header className="portal-header">
+      <button type="button" className="portal-back" onClick={onBack}>
+        ← Back to Home
+      </button>
+      <div>
+        <p className="portal-kicker">ZENKAI · CARE NETWORK</p>
+        <h1>{title}</h1>
+        <p>{description}</p>
+      </div>
+      {userName ? (
+        <div className="portal-account">
+          <span>{userName}</span>
+          <button type="button" onClick={onLogout}>Sign out</button>
+        </div>
+      ) : null}
+    </header>
+  );
+}
+
+function SignInPrompt({
+  title,
+  onLogin,
+  configured,
+}: {
+  title: string;
+  onLogin: () => void;
+  configured: boolean;
+}) {
+  return (
+    <section className="portal-card portal-signin">
+      <h2>{title}</h2>
+      <p>
+        {configured
+          ? "Sign in with your Zenkai account to continue."
+          : "Auth0 is not configured for this deployment. Ask the administrator to finish identity setup."}
+      </p>
+      {configured ? (
+        <button type="button" className="portal-primary" onClick={onLogin}>
+          Continue with secure sign-in
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
+export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
+  const auth = useAuthSession();
+  const [form, setForm] = useState(initialForm);
+  const [supports, setSupports] = useState<Record<string, boolean>>(
+    Object.fromEntries(Object.keys(supportOptions).map((key) => [key, false])),
+  );
+  const [applications, setApplications] = useState<ProviderApplication[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const hasPendingApplication = applications.some(
+    (application) => application.status === "pending_review",
+  );
+
+  useEffect(() => {
+    if (!auth.authenticated) {
+      return;
+    }
+    let active = true;
+    void getMyProviderApplications(auth.getAccessToken)
+      .then((items) => {
+        if (active) {
+          setApplications(items);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setError(cause instanceof Error ? cause.message : "Unable to load applications");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [auth.authenticated, auth.getAccessToken]);
+
+  function updateField(name: keyof typeof initialForm, value: string) {
+    setForm((current) => ({ ...current, [name]: value }));
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLoading(true);
+    setError(null);
+    setNotice(null);
+    const application: ProviderApplicationSubmission = {
+      organization_name: form.organization.trim(),
+      contact_name: form.contactName.trim(),
+      contact_email: form.email.trim(),
+      contact_phone: form.phone.trim(),
+      website: form.website.trim() || undefined,
+      license_number: form.licenseNumber.trim(),
+      license_authority: form.licenseAuthority.trim(),
+      profile: {
+        provider_type: form.providerType,
+        address: {
+          street: form.street.trim(),
+          city: form.city.trim(),
+          state: form.state.trim(),
+          postal_code: form.postalCode.trim(),
+        },
+        service_area_km: Number(form.radius),
+        care_levels: splitList(form.careLevels),
+        supports,
+        pricing: {
+          monthly_min: Number(form.monthlyMin),
+          monthly_max: Number(form.monthlyMax),
+        },
+        payment_options: splitList(form.paymentOptions),
+        languages: splitList(form.languages),
+        amenities: splitList(form.amenities),
+        availability: { status: form.availability },
+        notes: form.notes.trim() || undefined,
+      },
+    };
+
+    try {
+      await submitProviderApplication(application, auth.getAccessToken);
+      setApplications(await getMyProviderApplications(auth.getAccessToken));
+      setNotice("Application received. It will remain unpublished until a Zenkai reviewer verifies it.");
+      setForm(initialForm);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to submit application");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="portal-shell">
+      <PortalHeader
+        title="Join the care network"
+        description="Apply to become a listed care provider. Every application is reviewed before families can see or match with it."
+        onBack={onBack}
+        userName={auth.userName}
+        onLogout={auth.logout}
+      />
+      <main className="portal-content">
+        {!auth.authenticated ? (
+          <SignInPrompt
+            title="Provider account sign-in"
+            onLogin={auth.login}
+            configured={auth.configured}
+          />
+        ) : (
+          <>
+            <section className="portal-card">
+              <div className="portal-card-heading">
+                <div>
+                  <p className="portal-kicker">PROVIDER APPLICATION</p>
+                  <h2>Organization and care profile</h2>
+                </div>
+                <span className="portal-review-badge">Manual review required</span>
+              </div>
+              <p className="portal-helper">
+                Provide information your organization is authorized to publish. Do not enter patient data.
+                License references are checked by a Zenkai reviewer; this form does not automatically verify credentials.
+              </p>
+              <form className="portal-form" onSubmit={(event) => void submit(event)}>
+                <label>
+                  Organization name
+                  <input required minLength={2} maxLength={255} value={form.organization} onChange={(event) => updateField("organization", event.target.value)} />
+                </label>
+                <label>
+                  Primary contact name
+                  <input required minLength={2} maxLength={255} value={form.contactName} onChange={(event) => updateField("contactName", event.target.value)} />
+                </label>
+                <label>
+                  Work email
+                  <input required type="email" value={form.email} onChange={(event) => updateField("email", event.target.value)} />
+                </label>
+                <label>
+                  Indian mobile number
+                  <input required type="tel" inputMode="tel" placeholder="+91 98765 43210" value={form.phone} onChange={(event) => updateField("phone", event.target.value)} />
+                </label>
+                <label>
+                  Website (optional)
+                  <input type="url" placeholder="https://" value={form.website} onChange={(event) => updateField("website", event.target.value)} />
+                </label>
+                <label>
+                  License / registration number
+                  <input required value={form.licenseNumber} onChange={(event) => updateField("licenseNumber", event.target.value)} />
+                </label>
+                <label>
+                  Issuing authority
+                  <input required value={form.licenseAuthority} onChange={(event) => updateField("licenseAuthority", event.target.value)} />
+                </label>
+                <label>
+                  Care category
+                  <select value={form.providerType} onChange={(event) => updateField("providerType", event.target.value)}>
+                    <option value="home_care">Home care / nursing</option>
+                    <option value="skilled_nursing">Skilled nursing</option>
+                    <option value="memory_care">Dementia and memory care</option>
+                    <option value="assisted_living">Assisted senior living</option>
+                    <option value="hospice">Palliative care</option>
+                    <option value="respite">Respite care</option>
+                  </select>
+                </label>
+                <label>
+                  Current referral availability
+                  <select value={form.availability} onChange={(event) => updateField("availability", event.target.value)}>
+                    <option value="accepting_referrals">Accepting referrals</option>
+                    <option value="limited_capacity">Limited capacity</option>
+                    <option value="unavailable">Not accepting referrals</option>
+                  </select>
+                </label>
+                <label>
+                  Street / locality
+                  <input value={form.street} onChange={(event) => updateField("street", event.target.value)} />
+                </label>
+                <label>
+                  City
+                  <input required value={form.city} onChange={(event) => updateField("city", event.target.value)} />
+                </label>
+                <label>
+                  State
+                  <input required value={form.state} onChange={(event) => updateField("state", event.target.value)} />
+                </label>
+                <label>
+                  Six-digit PIN code
+                  <input required inputMode="numeric" pattern="[1-9][0-9]{5}" maxLength={6} value={form.postalCode} onChange={(event) => updateField("postalCode", event.target.value)} />
+                </label>
+                <label>
+                  Service radius (km)
+                  <input required type="number" min="1" max="250" value={form.radius} onChange={(event) => updateField("radius", event.target.value)} />
+                </label>
+                <label>
+                  Monthly minimum (₹)
+                  <input required type="number" min="0" value={form.monthlyMin} onChange={(event) => updateField("monthlyMin", event.target.value)} />
+                </label>
+                <label>
+                  Monthly maximum (₹)
+                  <input required type="number" min="0" value={form.monthlyMax} onChange={(event) => updateField("monthlyMax", event.target.value)} />
+                </label>
+                <label>
+                  Care specialties (comma separated)
+                  <input placeholder="post-stroke recovery, dementia support" value={form.careLevels} onChange={(event) => updateField("careLevels", event.target.value)} />
+                </label>
+                <fieldset className="portal-supports portal-wide">
+                  <legend>Capabilities your organization provides</legend>
+                  {Object.entries(supportOptions).map(([key, label]) => (
+                    <label key={key}>
+                      <input
+                        type="checkbox"
+                        checked={supports[key] ?? false}
+                        onChange={(event) => setSupports((current) => ({ ...current, [key]: event.target.checked }))}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </fieldset>
+                <label>
+                  Languages supported (comma separated)
+                  <input required placeholder="Marathi, Hindi, English" value={form.languages} onChange={(event) => updateField("languages", event.target.value)} />
+                </label>
+                <label>
+                  Payment options (comma separated)
+                  <input placeholder="monthly, insurance" value={form.paymentOptions} onChange={(event) => updateField("paymentOptions", event.target.value)} />
+                </label>
+                <label>
+                  Amenities (comma separated)
+                  <input placeholder="accessible bathroom, lift" value={form.amenities} onChange={(event) => updateField("amenities", event.target.value)} />
+                </label>
+                <label className="portal-wide">
+                  Additional service details (no patient information)
+                  <textarea rows={4} maxLength={2000} value={form.notes} onChange={(event) => updateField("notes", event.target.value)} />
+                </label>
+                <div className="portal-wide portal-form-actions">
+                  <button className="portal-primary" disabled={loading || hasPendingApplication} type="submit">
+                    {loading ? "Submitting…" : hasPendingApplication ? "Application under review" : "Submit for verification"}
+                  </button>
+                  <span>Your listing stays unpublished until manual approval.</span>
+                </div>
+              </form>
+              {error ? <p className="portal-error" role="alert">{error}</p> : null}
+              {notice ? <p className="portal-success" role="status">{notice}</p> : null}
+            </section>
+
+            {applications.length > 0 ? (
+              <section className="portal-card">
+                <h2>Your applications</h2>
+                <div className="portal-application-list">
+                  {applications.map((application) => (
+                    <article className="portal-application-row" key={application.id}>
+                      <div>
+                        <strong>{application.organization_name}</strong>
+                        <span>Submitted {new Date(application.created_at).toLocaleDateString()}</span>
+                      </div>
+                      <span className={`status-tag status-${application.status}`}>{application.status.replaceAll("_", " ")}</span>
+                      {application.review_notes ? <p>{application.review_notes}</p> : null}
+                    </article>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+          </>
+        )}
+      </main>
+    </div>
+  );
+}
+
+export function StaffPortalPage({ onBack }: PortalPageProps) {
+  const auth = useAuthSession();
+  const demoMode = isPublicDemoMode();
+  const [applications, setApplications] = useState<ProviderApplication[]>([]);
+  const [providers, setProviders] = useState<ProviderListing[]>([]);
+  const [referrals, setReferrals] = useState<ReferralQueueItem[]>([]);
+  const [permissions, setPermissions] = useState<string[]>([]);
+  const [applicationNotes, setApplicationNotes] = useState<Record<string, string>>({});
+  const [providerNotes, setProviderNotes] = useState<Record<string, string>>({});
+  const [referralNotes, setReferralNotes] = useState<Record<string, string>>({});
+  const [referralFilter, setReferralFilter] = useState("pending_operator_review");
+  const [nextStatuses, setNextStatuses] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadDashboard = useCallback(async (status = referralFilter) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const access = await getStaffAccess(auth.getAccessToken);
+      setPermissions(access.permissions);
+      const canManageProviders = access.permissions.includes("manage:providers");
+      const canManageReferrals = access.permissions.includes("manage:referrals");
+      const [applicationRows, providerRows, referralRows] = await Promise.all([
+        canManageProviders
+          ? getAdminProviderApplications(auth.getAccessToken)
+          : Promise.resolve([]),
+        canManageProviders ? getAdminProviders(auth.getAccessToken) : Promise.resolve([]),
+        canManageReferrals
+          ? getAdminReferrals(status, auth.getAccessToken)
+          : Promise.resolve([]),
+      ]);
+      setApplications(applicationRows);
+      setProviders(providerRows);
+      setReferrals(referralRows);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to load staff dashboard");
+    } finally {
+      setLoading(false);
+    }
+  }, [auth.getAccessToken, referralFilter]);
+
+  const canManageProviders = permissions.includes("manage:providers");
+  const canManageReferrals = permissions.includes("manage:referrals");
+
+  useEffect(() => {
+    if (auth.authenticated) {
+      void loadDashboard();
+    }
+  }, [auth.authenticated, loadDashboard]);
+
+  async function review(application: ProviderApplication, action: "approve" | "reject") {
+    const notes = applicationNotes[application.id]?.trim() ?? "";
+    if (notes.length < 20 && action === "approve") {
+      setError(
+        demoMode
+          ? "Add a note of at least 20 characters stating this is a simulated demo approval."
+          : "Record at least 20 characters describing how the license was checked.",
+      );
+      return;
+    }
+    if (notes.length < 10) {
+      setError("Add a review note before updating this application.");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      await reviewProviderApplication(application.id, action, notes, auth.getAccessToken);
+      await loadDashboard();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to review application");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function updateReferral(referral: ReferralQueueItem) {
+    const status = nextStatuses[referral.referral_id];
+    const notes = referralNotes[referral.referral_id]?.trim() ?? "";
+    if (!status || notes.length < 10) {
+      setError("Choose a next status and enter an operational note of at least 10 characters.");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      await updateAdminReferral(referral.referral_id, status, notes, auth.getAccessToken);
+      setReferralFilter(status);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to update referral");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function suspendProvider(provider: ProviderListing) {
+    const reason = providerNotes[provider.id]?.trim() ?? "";
+    if (reason.length < 10) {
+      setError("Record a reason of at least 10 characters before suspending a listing.");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      await deactivateProvider(provider.id, reason, auth.getAccessToken);
+      await loadDashboard();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to suspend provider");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="portal-shell">
+      <PortalHeader
+        title="Staff operations"
+        description="Verify provider applications and coordinate consented family referrals."
+        onBack={onBack}
+        userName={auth.userName}
+        onLogout={auth.logout}
+      />
+      <main className="portal-content">
+        {!auth.authenticated ? (
+          <SignInPrompt title="Staff sign-in required" onLogin={auth.login} configured={auth.configured} />
+        ) : (
+          <>
+            <div className="portal-notice">
+              {demoMode
+                ? "Evaluation demo only: approval simulates the workflow. These listings remain labeled unverified, and referrals are not sent."
+                : canManageProviders && canManageReferrals
+                  ? "Provider review and consented referral coordination are separated by Auth0 permission. Review business credentials only; care history is available only in the referral queue after family consent and phone verification."
+                  : canManageProviders
+                    ? "Your provider-review permission allows business credential review and listing management. Referral details are restricted to referral coordinators."
+                    : canManageReferrals
+                      ? "Your referral-coordination permission allows access to family details only after consent and phone verification. Provider listing review is restricted to reviewers."
+                      : "Your account has no assigned Zenkai staff permissions. Ask an Auth0 administrator to assign a staff role."}
+            </div>
+            {canManageProviders || canManageReferrals ? (
+              <button
+                type="button"
+                className="portal-secondary"
+                onClick={() => void loadDashboard()}
+                disabled={loading}
+              >
+                Refresh dashboard
+              </button>
+            ) : null}
+            {canManageProviders ? (
+              <>
+            <section className="portal-card">
+              <div className="portal-card-heading">
+                <div>
+                  <p className="portal-kicker">PROVIDER DIRECTORY</p>
+                  <h2>Applications awaiting review</h2>
+                </div>
+                <button type="button" className="portal-secondary" onClick={() => void loadDashboard()} disabled={loading}>
+                  Refresh
+                </button>
+              </div>
+              {applications.length === 0 ? <p className="portal-empty">No provider applications are awaiting review.</p> : null}
+              <div className="portal-application-list">
+                {applications.map((application) => (
+                  <article className="review-card" key={application.id}>
+                    <div className="review-card-heading">
+                      <div>
+                        <h3>{application.organization_name}</h3>
+                        <p>{application.profile.provider_type.replaceAll("_", " ")} · {application.profile.address.city}, {application.profile.address.postal_code}</p>
+                      </div>
+                      <span className="status-tag status-pending_review">Pending review</span>
+                    </div>
+                    <dl className="review-details">
+                      <div><dt>Contact</dt><dd>{application.contact_name} · {application.contact_phone} · {application.contact_email}</dd></div>
+                      <div><dt>Registration</dt><dd>{application.license_number} · {application.license_authority}</dd></div>
+                      <div><dt>Pricing / languages</dt><dd>₹{application.profile.pricing.monthly_min.toLocaleString("en-IN")}–₹{application.profile.pricing.monthly_max.toLocaleString("en-IN")} / month · {application.profile.languages.join(", ")}</dd></div>
+                      {application.website ? <div><dt>Website</dt><dd><a href={application.website} target="_blank" rel="noreferrer">{application.website}</a></dd></div> : null}
+                    </dl>
+                    <label className="review-note">
+                      {demoMode
+                        ? "Demo review note (state that the submitted details were not independently verified)"
+                        : "Review notes (include the source used to verify the registration)"}
+                      <textarea
+                        rows={3}
+                        value={applicationNotes[application.id] ?? ""}
+                        onChange={(event) => setApplicationNotes((current) => ({ ...current, [application.id]: event.target.value }))}
+                      />
+                    </label>
+                    <div className="review-actions">
+                      <button type="button" className="portal-primary" disabled={loading} onClick={() => void review(application, "approve")}>
+                        {demoMode ? "Approve demo listing" : "Approve and publish"}
+                      </button>
+                      <button type="button" className="portal-danger" disabled={loading} onClick={() => void review(application, "reject")}>Reject</button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+
+            <section className="portal-card">
+              <div className="portal-card-heading">
+                <div>
+                  <p className="portal-kicker">PROVIDER DIRECTORY</p>
+                  <h2>Listings and verification status</h2>
+                </div>
+              </div>
+              {providers.length === 0 ? <p className="portal-empty">No provider listings yet.</p> : null}
+              <div className="portal-application-list">
+                {providers.map((provider) => (
+                  <article className="review-card" key={provider.id}>
+                    <div className="review-card-heading">
+                      <div>
+                        <h3>{provider.name}</h3>
+                        <p>{provider.provider_type.replaceAll("_", " ")} · {provider.city}, {provider.state} {provider.postal_code}</p>
+                      </div>
+                      <span className={`status-tag ${provider.verification_status === "verified" ? "status-verified" : "status-pending_review"}`}>
+                        {provider.verification_status === "verified"
+                          ? "Verified listing"
+                          : provider.verification_status === "demo"
+                            ? "Synthetic sample · not verified"
+                            : "Unverified listing"}
+                      </span>
+                      <span className={`status-tag ${provider.is_active ? "status-verified" : "status-cancelled"}`}>
+                        {provider.is_active ? "Active" : "Inactive"}
+                      </span>
+                    </div>
+                    <p className="portal-helper">{provider.contact_phone} · {provider.contact_email}</p>
+                    {provider.is_active ? (
+                      <>
+                        <label className="review-note">
+                          Reason for taking this listing offline
+                          <textarea
+                            rows={2}
+                            value={providerNotes[provider.id] ?? ""}
+                            onChange={(event) => setProviderNotes((current) => ({ ...current, [provider.id]: event.target.value }))}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className="portal-danger"
+                          disabled={loading}
+                          onClick={() => void suspendProvider(provider)}
+                        >
+                          Deactivate listing
+                        </button>
+                      </>
+                    ) : null}
+                  </article>
+                ))}
+              </div>
+            </section>
+              </>
+            ) : null}
+
+            {canManageReferrals ? (
+            <section className="portal-card">
+              <div className="portal-card-heading">
+                <div>
+                  <p className="portal-kicker">STAFF-ASSISTED HANDOFF</p>
+                  <h2>Referral queue</h2>
+                </div>
+                <select
+                  aria-label="Referral status filter"
+                  value={referralFilter}
+                  onChange={(event) => setReferralFilter(event.target.value)}
+                >
+                  {referralStatuses.map((status) => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}
+                </select>
+              </div>
+              {referrals.length === 0 ? <p className="portal-empty">No referrals in this status.</p> : null}
+              <div className="portal-referral-list">
+                {referrals.map((referral) => (
+                  <article className="review-card referral-review-card" key={referral.referral_id}>
+                    <div className="review-card-heading">
+                      <div>
+                        <h3>{referral.family.name || "Family"} → {referral.provider.name}</h3>
+                        <p>{referral.status.replaceAll("_", " ")} · PIN {referral.care_summary.postal_code || "not provided"}</p>
+                      </div>
+                      <span className="status-tag status-verified">{referral.contact_verified ? "Contact verified" : "Unverified"}</span>
+                    </div>
+                    <div className="referral-summary-grid">
+                      <section>
+                        <h4>Family contact</h4>
+                        <p>{referral.family.name || "Not provided"} ({referral.family.relationship || "relationship not provided"})</p>
+                        <p>{referral.family.phone || "No phone recorded"}</p>
+                      </section>
+                      <section>
+                        <h4>Provider contact</h4>
+                        <p>{referral.provider.phone || "No listed phone"}</p>
+                        <p>{referral.provider.email || "No listed email"}</p>
+                      </section>
+                      <section>
+                        <h4>Care summary</h4>
+                        <p>Age {referral.care_summary.recipient_age ?? "not provided"} · {referral.care_summary.city || "location not provided"}</p>
+                        <p>{referral.care_summary.care_types.join(", ") || "Care type not specified"} · {referral.care_summary.urgency || "timing not specified"}</p>
+                        <p>Budget ≤ ₹{referral.care_summary.monthly_budget_max?.toLocaleString("en-IN") ?? "not provided"} / month</p>
+                        <p>Languages: {referral.care_summary.languages.join(", ") || "not specified"}</p>
+                      </section>
+                    </div>
+                    <label className="review-note">
+                      Operational note (do not enter unnecessary clinical details)
+                      <textarea
+                        rows={2}
+                        value={referralNotes[referral.referral_id] ?? ""}
+                        onChange={(event) => setReferralNotes((current) => ({ ...current, [referral.referral_id]: event.target.value }))}
+                      />
+                    </label>
+                    {(nextReferralStatuses[referral.status] ?? []).length > 0 ? (
+                      <div className="review-actions">
+                        <select
+                          aria-label={`Next status for ${referral.referral_id}`}
+                          value={nextStatuses[referral.referral_id] ?? ""}
+                          onChange={(event) => setNextStatuses((current) => ({ ...current, [referral.referral_id]: event.target.value }))}
+                        >
+                          <option value="">Choose next status</option>
+                          {(nextReferralStatuses[referral.status] ?? []).map((status) => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}
+                        </select>
+                        <button type="button" className="portal-primary" disabled={loading} onClick={() => void updateReferral(referral)}>Save status</button>
+                      </div>
+                    ) : null}
+                  </article>
+                ))}
+              </div>
+            </section>
+            ) : null}
+          </>
+        )}
+        {loading ? <p className="portal-loading" role="status">Loading…</p> : null}
+        {error ? <p className="portal-error" role="alert">{error}</p> : null}
+      </main>
+    </div>
+  );
+}

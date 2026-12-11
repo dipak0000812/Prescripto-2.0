@@ -2056,3 +2056,155 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+.resume-profile-link {
+  display: inline-flex;
+  margin: 15px 0 0;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: #2959bd;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.resume-dialog-backdrop {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(7px);
+}
+
+.resume-dialog {
+  position: relative;
+  width: min(520px, 100%);
+  max-height: min(85vh, 760px);
+  overflow: auto;
+  padding: 30px;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  border-radius: 22px;
+  background: #fff;
+  box-shadow: 0 24px 80px rgba(15, 23, 42, 0.25);
+  color: #1c2434;
+}
+
+.resume-dialog h2 {
+  margin: 7px 0 10px;
+  font-size: 28px;
+}
+
+.resume-dialog > p {
+  color: #5d687a;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.resume-dialog > label {
+  display: grid;
+  gap: 7px;
+  margin: 18px 0 12px;
+  color: #344054;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.resume-dialog input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #d5dbe5;
+  border-radius: 10px;
+  color: #1c2434;
+  font: inherit;
+}
+
+.resume-dialog .button-primary,
+.resume-dialog .button-secondary {
+  min-height: 42px;
+  margin: 7px 8px 7px 0;
+}
+
+.resume-dialog-close {
+  position: absolute;
+  top: 13px;
+  right: 15px;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: #f2f4f7;
+  color: #344054;
+  font-size: 23px;
+  cursor: pointer;
+}
+
+.resume-dialog-message {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f1f5ff;
+  color: #294d91 !important;
+}
+
+.saved-profile-options {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.saved-profile-options article {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #e4e9f1;
+  border-radius: 12px;
+  background: #fbfcfe;
+}
+
+.saved-profile-options article p,
+.saved-profile-options article small {
+  display: block;
+  margin: 5px 0 0;
+  color: #667085;
+  font-size: 12px;
+}
+
+.resume-delete-button {
+  justify-self: start;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: #a12b35;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.resume-dialog-error {
+  color: #a12b35 !important;
+}
+
+.resume-dialog-footnote {
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid #eaecf0;
+  font-size: 12px !important;
+}
+
+@media (max-width: 580px) {
+  .resume-dialog {
+    padding: 25px 20px;
+  }
+
+  .saved-profile-options article {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

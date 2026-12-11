@@ -177,9 +177,12 @@ def test_production_sequence_tes_then_frustration_then_song(db_session) -> None:
     mock_llm.is_available.return_value = True
     mock_llm.chat.return_value = "Do you consent to be contacted for updates about care options?"
 
-    with patch(
-        "app.services.response_generation.get_llm_client",
-        return_value=mock_llm,
+    with (
+        patch("app.services.conversation.extract_with_ollama", return_value=None),
+        patch(
+            "app.services.response_generation.get_llm_client",
+            return_value=mock_llm,
+        ),
     ):
         tes_turn = process_user_message(db_session, session.id, "Tes")
         rant_turn = process_user_message(

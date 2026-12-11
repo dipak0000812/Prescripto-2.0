@@ -27,12 +27,24 @@ def load_providers_from_seed(session: Session) -> int:
             session.add(row)
         row.name = provider.name
         row.provider_type = provider.provider_type
-        row.payload_json = provider.model_dump()
+        row.payload_json = provider.model_dump(mode="json")
+        row.verification_status = "demo"
+        row.is_active = True
+        row.contact_json = None
         refreshed_count += 1
     session.flush()
     return refreshed_count
 
 
-def list_provider_records(session: Session) -> list[ProviderRecord]:
-    rows = session.query(ProviderRecordORM).all()
+def list_provider_records(
+    session: Session,
+    *,
+    include_demo: bool = False,
+) -> list[ProviderRecord]:
+    query = session.query(ProviderRecordORM).filter_by(is_active=True)
+    if include_demo:
+        query = query.filter(ProviderRecordORM.verification_status.in_(("verified", "demo")))
+    else:
+        query = query.filter_by(verification_status="verified")
+    rows = query.all()
     return [ProviderRecord.model_validate(row.payload_json) for row in rows]

@@ -2,17 +2,18 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import type { FormEvent, KeyboardEvent } from "react";
 
 import {
+  checkContactVerification,
   confirmReferral,
   createSession,
   fetchDemoScript,
-  getOperatorSession,
   getSession,
   intakeFieldLabel,
-  leadCategoryLabel,
+  saveFamilyProfile,
   selectProvider,
+  startContactVerification,
   sendMessageStream,
 } from "./api";
-import type { MatchResult, OperatorSession, SessionDetail, SessionMessage } from "./api";
+import type { MatchResult, ResumedSession, SessionDetail, SessionMessage } from "./api";
 import {
   enqueueSpeech,
   isSpeechSupported,
@@ -25,6 +26,7 @@ import { abortListening, isMicSupported, listenForSpeech, requestMicAccess } fro
 import { contactPhoneConfigured, contactPhoneDisplay, contactPhoneTelUri } from "./contact";
 import { isPublicDemoMode } from "./demoMode";
 import LandingPage from "./LandingPage";
+import { ProviderOnboardingPage, StaffPortalPage } from "./PortalPages";
 import "./App.css";
 
 const REQUIRED_INTAKE_FIELDS = [
@@ -43,13 +45,13 @@ const ALL_REQUIRED_FIELDS = [...REQUIRED_INTAKE_FIELDS];
 
 function App() {
   const [showLanding, setShowLanding] = useState(true);
+  const [portalPage, setPortalPage] = useState<"provider" | "staff" | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<SessionMessage[]>([]);
   const [matches, setMatches] = useState<MatchResult[]>([]);
   const [careRecommendation, setCareRecommendation] = useState<SessionDetail["care_recommendation"]>();
   const [completionPercent, setCompletionPercent] = useState(0);
   const [missingFields, setMissingFields] = useState<string[]>(ALL_REQUIRED_FIELDS);
-  const [operatorView, setOperatorView] = useState<OperatorSession | null>(null);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [listening, setListening] = useState(false);
@@ -57,6 +59,13 @@ function App() {
   const [micEnabled, setMicEnabled] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [referralStatus, setReferralStatus] = useState<string | null>(null);
+  const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null);
+  const [contactVerified, setContactVerified] = useState(false);
+  const [verificationSent, setVerificationSent] = useState(false);
+  const [verificationCode, setVerificationCode] = useState("");
+  const [shareConsent, setShareConsent] = useState(false);
+  const [saveProfileForFuture, setSaveProfileForFuture] = useState(false);
+  const [savedProfileExpiry, setSavedProfileExpiry] = useState<string | null>(null);
   const [demoRunning, setDemoRunning] = useState(false);
   const [liveUserTranscript, setLiveUserTranscript] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -66,6 +75,7 @@ function App() {
   const speechSupported = useMemo(() => isSpeechSupported(), []);
   const micSupported = useMemo(() => isMicSupported(), []);
   const publicDemo = useMemo(() => isPublicDemoMode(), []);
+  const requirePhoneVerification = import.meta.env.PROD && !publicDemo;
 
   useEffect(() => {
     micEnabledRef.current = micEnabled;
@@ -113,22 +123,16 @@ function App() {
         : detail.missing_fields,
     );
     setReferralStatus(detail.referral?.status ?? null);
-    if (!publicDemo && detail.completion_percent > 0) {
-      try {
-        setOperatorView(await getOperatorSession(id));
-      } catch {
-        setOperatorView(null);
-      }
-    } else {
-      setOperatorView(null);
-    }
+    setSelectedProviderId(detail.referral?.provider_id ?? null);
+    setContactVerified(detail.contact_verified);
   }
 
   async function sendUserMessage(
     content: string,
     options?: { speakUserFirst?: boolean; speakAssistant?: boolean },
+    activeSessionId = sessionId,
   ) {
-    if (!sessionId) {
+    if (!activeSessionId) {
       return;
     }
     const shouldSpeakUser = options?.speakUserFirst === true;
@@ -140,7 +144,7 @@ function App() {
     setMessages((current) => [...current, { role: "user", content }]);
     setMessages((current) => [...current, { role: "assistant", content: "" }]);
     try {
-      const reply = await sendMessageStream(sessionId, content, (token) => {
+      const reply = await sendMessageStream(activeSessionId, content, (token) => {
         setMessages((current) => {
           const next = [...current];
           const last = next[next.length - 1];
@@ -152,7 +156,7 @@ function App() {
       });
       setMatches(reply.matches ?? []);
       setCareRecommendation(reply.care_recommendation);
-      await refreshSession(sessionId);
+      await refreshSession(activeSessionId);
       if (shouldSpeakAssistant) {
         abortListening();
         await enqueueSpeech("assistant", reply.content);
@@ -318,7 +322,11 @@ function App() {
     setMatches([]);
     setCareRecommendation(undefined);
     setReferralStatus(null);
-    setOperatorView(null);
+    setSelectedProviderId(null);
+    setContactVerified(false);
+    setVerificationSent(false);
+    setVerificationCode("");
+    setShareConsent(false);
     setMissingFields(ALL_REQUIRED_FIELDS);
     setCompletionPercent(0);
     resetSpeechQueue();
@@ -339,7 +347,11 @@ function App() {
       }
       for (const message of script.user_messages) {
         await new Promise((resolve) => window.setTimeout(resolve, 400));
-        await sendUserMessage(message, { speakUserFirst: useVoice, speakAssistant: useVoice });
+        await sendUserMessage(
+          message,
+          { speakUserFirst: useVoice, speakAssistant: useVoice },
+          session.session_id,
+        );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Demo walkthrough failed");
@@ -357,11 +369,84 @@ function App() {
     setError(null);
     try {
       await selectProvider(sessionId, providerId);
-      await confirmReferral(sessionId);
+      setSelectedProviderId(providerId);
       await refreshSession(sessionId);
-      setReferralStatus("mock_complete");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to select provider");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSendVerificationCode() {
+    if (!sessionId) {
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await startContactVerification(sessionId);
+      setVerificationSent(result.sent);
+      setContactVerified(result.verified);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to send a verification code");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleVerifyContact() {
+    if (!sessionId || !verificationCode.trim()) {
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await checkContactVerification(sessionId, verificationCode.trim());
+      setContactVerified(result.verified);
+      if (!result.verified) {
+        setError(`That code was not accepted. ${result.attempts_remaining ?? 0} attempts remain.`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to verify the phone number");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleConfirmReferral() {
+    if (!sessionId || !selectedProviderId || !shareConsent) {
+      return;
+    }
+    if (requirePhoneVerification && !contactVerified) {
+      setError("Verify your contact number before submitting the referral.");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const status = await confirmReferral(sessionId, true);
+      setReferralStatus(status);
+      await refreshSession(sessionId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to submit referral");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSaveFamilyProfile() {
+    if (!sessionId || !saveProfileForFuture || !contactVerified) {
+      setError("Choose to save the profile and verify your mobile number first.");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const savedProfile = await saveFamilyProfile(sessionId);
+      setSavedProfileExpiry(savedProfile.expires_at);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to save this care profile");
     } finally {
       setLoading(false);
     }
@@ -400,19 +485,66 @@ function App() {
   }
 
   function openCareWorkspace() {
+    setPortalPage(null);
+    setShowLanding(false);
+  }
+
+  function openProviderPortal() {
+    setPortalPage("provider");
+    setShowLanding(false);
+  }
+
+  function openStaffPortal() {
+    setPortalPage("staff");
     setShowLanding(false);
   }
 
   function openDemoWorkspace() {
     runDemoOnWorkspaceOpenRef.current = true;
+    setPortalPage(null);
     setShowLanding(false);
     void handleRunDemo();
+  }
+
+  function resumeFamilySession(session: ResumedSession) {
+    setPortalPage(null);
+    setSessionId(session.session_id);
+    setMessages([{ role: "assistant", content: session.greeting }]);
+    setMatches([]);
+    setCareRecommendation(undefined);
+    setCompletionPercent(0);
+    setMissingFields(ALL_REQUIRED_FIELDS);
+    setReferralStatus(null);
+    setSelectedProviderId(null);
+    setContactVerified(false);
+    setVerificationSent(false);
+    setVerificationCode("");
+    setShareConsent(false);
+    setSaveProfileForFuture(false);
+    setSavedProfileExpiry(null);
+    setShowLanding(false);
+    setLoading(true);
+    setError(null);
+    void refreshSession(session.session_id)
+      .catch((cause) => {
+        setError(cause instanceof Error ? cause.message : "Unable to load the resumed profile");
+      })
+      .finally(() => setLoading(false));
   }
 
   function returnHome() {
     handleDisableMic();
     stopSpeech();
+    setPortalPage(null);
     setShowLanding(true);
+  }
+
+  if (portalPage === "provider") {
+    return <ProviderOnboardingPage onBack={returnHome} />;
+  }
+
+  if (portalPage === "staff") {
+    return <StaffPortalPage onBack={returnHome} />;
   }
 
   if (showLanding) {
@@ -420,6 +552,10 @@ function App() {
       <LandingPage
         onStartCare={openCareWorkspace}
         onRunDemo={openDemoWorkspace}
+        onProviderApply={openProviderPortal}
+        onStaffPortal={openStaffPortal}
+        onResumeSession={resumeFamilySession}
+        allowProfileResume={!publicDemo}
       />
     );
   }
@@ -511,9 +647,26 @@ function App() {
           <strong>Demonstration only.</strong> Zenkai is a student project—not medical advice,
           diagnosis, or emergency services. In an emergency call 112 (or 108 for an ambulance).
           Providers shown are fictional sample data; please do not enter real personal or medical
-          information. Referrals and follow-up actions are <strong>simulated</strong>. Project
+          information. Demo messages may be processed by the configured hosted AI provider.
+          Referrals and follow-up actions are <strong>simulated</strong>. Project
           lineage and rights information is documented in ATTRIBUTION.md.
         </div>
+      ) : null}
+      {!publicDemo ? (
+        <details className="privacy-disclosure">
+          <summary>How Zenkai handles your information</summary>
+          <p>
+            Care details are processed by Ollama on this private server and stored in the server's
+            PostgreSQL database. Authorized Zenkai staff may access the session to coordinate care. Sessions
+            without an open referral are deleted after the configured retention period; an open
+            referral is retained until it is closed. Twilio receives your mobile number and
+            verification code only for SMS phone verification, not your care history. A provider
+            is not contacted automatically. After you select one, verify your phone, and give
+            explicit referral-sharing consent, your request enters a Zenkai staff queue. Staff must
+            contact the provider to complete the handoff.
+            This service is not emergency care; call 112 or 108 in an emergency.
+          </p>
+        </details>
       ) : null}
 
       <main className="layout">
@@ -581,34 +734,6 @@ function App() {
             </ul>
           </section>
 
-          {!publicDemo && operatorView ? (
-            <section className="info-card operator-card">
-              <h2>Operator view</h2>
-              <p className="operator-score">
-                Lead score <strong>{operatorView.lead_score}</strong>
-                <span className="pill">{leadCategoryLabel(operatorView.lead_category)}</span>
-              </p>
-              {operatorView.referral?.estimated_referral_value ? (
-                <p className="referral-value">
-                  Est. referral value: ₹
-                  {operatorView.referral.estimated_referral_value.toLocaleString("en-IN")}
-                </p>
-              ) : null}
-              {operatorView.matches.length > 0 ? (
-                <div className="operator-matches">
-                  <h3>Internal match economics</h3>
-                  <ul>
-                    {operatorView.matches.map((match) => (
-                      <li key={match.provider_id}>
-                        {match.provider_id}: ₹{match.estimated_referral_value?.toLocaleString("en-IN") ?? "0"}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-            </section>
-          ) : null}
-
           {careRecommendation ? (
             <section className="info-card">
               <h2>Care recommendation</h2>
@@ -630,16 +755,36 @@ function App() {
                 {matches.map((match) => (
                   <article key={match.provider_id} className="provider-card">
                     <div className="provider-card-header">
-                      <strong>{match.provider_id}</strong>
-                      <span>Score {match.score}</span>
+                      <strong>{match.provider_name}</strong>
+                      <span className={`listing-status listing-${match.verification_status}`}>
+                        {match.verification_status === "verified"
+                          ? "Verified listing"
+                          : match.verification_status === "demo"
+                            ? "Synthetic sample · not verified"
+                            : "Unverified listing"}
+                      </span>
                     </div>
+                    <p className="provider-location">
+                      {match.provider_type.replaceAll("_", " ")} · {match.city}, {match.state} {match.postal_code}
+                    </p>
+                    <p className="provider-pricing">
+                      ₹{match.monthly_min.toLocaleString("en-IN")}–₹{match.monthly_max.toLocaleString("en-IN")} / month
+                    </p>
+                    <p className="provider-languages">Languages: {match.languages.join(", ")}</p>
                     <ul>
                       {match.strengths.slice(0, 3).map((strength) => (
                         <li key={strength}>{strength}</li>
                       ))}
                     </ul>
-                    <button type="button" onClick={() => void handleSelectProvider(match.provider_id)}>
-                      Select provider
+                    {match.concerns.length > 0 ? (
+                      <p className="provider-caveat">{match.concerns.slice(0, 2).join(" · ")}</p>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={loading || Boolean(referralStatus)}
+                      onClick={() => void handleSelectProvider(match.provider_id)}
+                    >
+                      {selectedProviderId === match.provider_id ? "Selected" : "Choose this provider"}
                     </button>
                   </article>
                 ))}
@@ -647,16 +792,165 @@ function App() {
             </section>
           ) : null}
 
-          {referralStatus ? (
+          {matches.length > 0 && !publicDemo ? (
+            <section className="info-card saved-profile-card">
+              <h2>Save your care profile?</h2>
+              {savedProfileExpiry ? (
+                <p className="verified-hint">
+                  Saved until {new Date(savedProfileExpiry).toLocaleDateString("en-IN")}. You can
+                  delete it later after phone verification.
+                </p>
+              ) : (
+                <>
+                  <label className="share-consent">
+                    <input
+                      type="checkbox"
+                      checked={saveProfileForFuture}
+                      onChange={(event) => setSaveProfileForFuture(event.target.checked)}
+                    />
+                    <span>
+                      Optional: securely save the matching details for 90 days so I can resume next
+                      time. Saving again replaces the previous saved profile for this number. This
+                      does not authorize provider sharing.
+                    </span>
+                  </label>
+                  {saveProfileForFuture && !contactVerified && (
+                    !selectedProviderId
+                    || (referralStatus && referralStatus !== "awaiting_confirmation")
+                  ) ? (
+                    <div className="contact-verification">
+                      <h3>Verify your mobile number to save</h3>
+                      {!verificationSent ? (
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => void handleSendVerificationCode()}
+                        >
+                          Send SMS verification code
+                        </button>
+                      ) : (
+                        <>
+                          <label>
+                            SMS verification code
+                            <input
+                              aria-label="SMS verification code"
+                              inputMode="numeric"
+                              autoComplete="one-time-code"
+                              maxLength={10}
+                              value={verificationCode}
+                              onChange={(event) => setVerificationCode(event.target.value)}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            disabled={loading || !verificationCode.trim()}
+                            onClick={() => void handleVerifyContact()}
+                          >
+                            Verify number
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  ) : null}
+                  {saveProfileForFuture ? (
+                    <button
+                      type="button"
+                      disabled={loading || !contactVerified}
+                      onClick={() => void handleSaveFamilyProfile()}
+                    >
+                      Save profile for 90 days
+                    </button>
+                  ) : null}
+                </>
+              )}
+            </section>
+          ) : null}
+
+          {selectedProviderId && (!referralStatus || referralStatus === "awaiting_confirmation") ? (
+            <section className="info-card referral-consent-card">
+              <p className="portal-kicker">YOUR CHOICE · YOUR CONSENT</p>
+              <h2>Request a staff-assisted referral</h2>
+              <p>
+                Zenkai will review your request and contact the provider. Your care summary and contact
+                details are not shared until you confirm below.
+              </p>
+              {!contactVerified && (requirePhoneVerification || saveProfileForFuture) ? (
+                <div className="contact-verification">
+                  <h3>Verify your contact number</h3>
+                  {!verificationSent ? (
+                    <button type="button" disabled={loading} onClick={() => void handleSendVerificationCode()}>
+                      Send SMS verification code
+                    </button>
+                  ) : (
+                    <>
+                      <p>Enter the code sent to your mobile number.</p>
+                      <div className="verification-code-row">
+                        <input
+                          aria-label="SMS verification code"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          maxLength={10}
+                          value={verificationCode}
+                          onChange={(event) => setVerificationCode(event.target.value)}
+                        />
+                        <button
+                          type="button"
+                          disabled={loading || !verificationCode.trim()}
+                          onClick={() => void handleVerifyContact()}
+                        >
+                          Verify number
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : null}
+              {contactVerified ? <p className="verified-hint">✓ Contact number verified</p> : null}
+              {!requirePhoneVerification && !publicDemo ? (
+                <p className="local-verification-note">
+                  Local development only: phone verification is enforced in production.
+                </p>
+              ) : null}
+              <label className="share-consent">
+                <input
+                  type="checkbox"
+                  checked={shareConsent}
+                  onChange={(event) => setShareConsent(event.target.checked)}
+                />
+                <span>
+                  I consent to Zenkai sharing the relevant care summary and my contact details with
+                  this selected provider for referral coordination.
+                </span>
+              </label>
+              <button
+                type="button"
+                disabled={
+                  loading
+                  || !shareConsent
+                  || (requirePhoneVerification && !contactVerified)
+                  || (saveProfileForFuture && !contactVerified)
+                }
+                onClick={() => void handleConfirmReferral()}
+              >
+                {publicDemo ? "Record simulated referral" : "Submit referral request"}
+              </button>
+            </section>
+          ) : null}
+
+          {referralStatus && referralStatus !== "awaiting_confirmation" ? (
             <section className="info-card success">
-              <h2>{publicDemo ? "Simulated referral" : "Referral status"}</h2>
+              <h2>{publicDemo ? "Simulated referral" : "Referral request received"}</h2>
               {publicDemo ? (
                 <p>
                   Demo complete ({referralStatus.replaceAll("_", " ")}). No real referral or
                   notification was sent.
                 </p>
               ) : (
-                <p>{referralStatus}</p>
+                <p>
+                  {referralStatus === "pending_operator_review"
+                    ? "A Zenkai care navigator will review your consented request and coordinate with the provider."
+                    : `Current status: ${referralStatus.replaceAll("_", " ")}.`}
+                </p>
               )}
             </section>
           ) : null}

@@ -1,0 +1,8 @@
+{$DOMAIN} {
+    encode zstd gzip
+
+    @backend path /health /runtime-config.js /sessions /sessions/* /family-profiles /family-profiles/* /provider-applications /provider-applications/* /admin/* /operator/* /demo/* /twilio/*
+    reverse_proxy @backend backend:8000
+
+    reverse_proxy frontend:80
+}

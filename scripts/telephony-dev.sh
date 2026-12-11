@@ -31,5 +31,9 @@ echo "  cd backend && pip install -e '.[telephony]'"
 echo ""
 echo "Starting backend on port 8001..."
 export ENABLE_TELEPHONY="${ENABLE_TELEPHONY:-true}"
-cd backend
-exec .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload
+exec "$ROOT/backend/.venv/bin/uvicorn" \
+  --app-dir "$ROOT/backend" \
+  app.main:app \
+  --host 0.0.0.0 \
+  --port 8001 \
+  --reload

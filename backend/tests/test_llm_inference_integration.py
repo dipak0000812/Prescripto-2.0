@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -76,7 +77,11 @@ def test_extraction_llm_failure_returns_none_for_rules_fallback() -> None:
     assert result is None
 
 
-def test_groq_stream_maps_to_token_chunks() -> None:
+def test_groq_stream_maps_to_token_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "app.services.response_generation.get_settings",
+        lambda: SimpleNamespace(enable_ollama=True),
+    )
     mock_llm = MagicMock()
     mock_llm.is_available.return_value = True
     mock_llm.chat_stream.return_value = iter(["One ", "two ", "three"])

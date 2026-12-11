@@ -1,3 +1,6 @@
+import sys
+from types import ModuleType
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
@@ -16,9 +19,24 @@ def client(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("DATABASE_URL", "sqlite+pysqlite:///:memory:")
     monkeypatch.setenv("ENABLE_OLLAMA", "false")
     monkeypatch.setenv("ENABLE_TELEPHONY", "true")
-    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "")
+    monkeypatch.setenv("TWILIO_ACCOUNT_SID", "AC-test-account")
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "test-auth-token")
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://zenkai.example")
     monkeypatch.setenv("PUBLIC_WEBSOCKET_URL", "wss://zenkai.example/twilio/media")
+
+    class TestRequestValidator:
+        def __init__(self, auth_token: str) -> None:
+            assert auth_token == "test-auth-token"
+
+        def validate(self, url, payload, signature) -> bool:
+            return signature == "valid-test-signature"
+
+    twilio_module = ModuleType("twilio")
+    validator_module = ModuleType("twilio.request_validator")
+    validator_module.RequestValidator = TestRequestValidator
+    twilio_module.request_validator = validator_module
+    monkeypatch.setitem(sys.modules, "twilio", twilio_module)
+    monkeypatch.setitem(sys.modules, "twilio.request_validator", validator_module)
     clear_settings_cache()
 
     engine = create_engine(
@@ -72,6 +90,7 @@ def test_twilio_voice_webhook_returns_media_stream_twiml(client) -> None:
             "From": "+919876543210",
             "To": "+912048550190",
         },
+        headers={"X-Twilio-Signature": "valid-test-signature"},
     )
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("application/xml")
@@ -91,6 +110,7 @@ def test_twilio_voice_webhook_creates_call_and_session_records(client) -> None:
             "From": "+919876543211",
             "To": "+912048550190",
         },
+        headers={"X-Twilio-Signature": "valid-test-signature"},
     )
     assert response.status_code == 200
     with session_factory() as db:
@@ -110,10 +130,12 @@ def test_twilio_status_callback_marks_call_completed(client) -> None:
             "From": "+919876543212",
             "To": "+912048550190",
         },
+        headers={"X-Twilio-Signature": "valid-test-signature"},
     )
     response = test_client.post(
         "/twilio/status",
         data={"CallSid": "CA777", "CallStatus": "completed"},
+        headers={"X-Twilio-Signature": "valid-test-signature"},
     )
     assert response.status_code == 200
     with session_factory() as db:
@@ -156,3 +178,38 @@ def test_twilio_voice_unavailable_when_disabled(
         assert response.status_code == 503
     app.dependency_overrides.clear()
     clear_settings_cache()
+
+
+def test_twilio_voice_webhook_rejects_invalid_signature(client) -> None:
+    test_client, _ = client
+    response = test_client.post(
+    "/twilio/voice",
+    data={"CallSid": "CA-invalid"},
+    headers={"X-Twilio-Signature": "invalid"},
+    )
+    assert response.status_code == 403
+
+
+def test_twilio_webhook_is_unavailable_without_auth_token(
+    client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    test_client, _ = client
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "")
+    clear_settings_cache()
+    response = test_client.post("/twilio/voice", data={"CallSid": "CA-no-token"})
+    assert response.status_code == 503
+
+
+def test_twilio_webhook_fails_closed_without_validator_dependency(
+    client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    test_client, _ = client
+    monkeypatch.setitem(sys.modules, "twilio.request_validator", None)
+    response = test_client.post(
+    "/twilio/voice",
+    data={"CallSid": "CA-no-validator"},
+    headers={"X-Twilio-Signature": "valid-test-signature"},
+    )
+    assert response.status_code == 503

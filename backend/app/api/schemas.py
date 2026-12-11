@@ -1,4 +1,5 @@
 from pydantic import BaseModel, Field
+from typing import Literal
 
 from app.models.intake import IntakeRecord
 
@@ -25,6 +26,26 @@ class SelectProviderRequest(BaseModel):
     provider_id: str
 
 
+class ContactVerificationCodeRequest(BaseModel):
+    code: str = Field(pattern=r"^[0-9]{4,10}$")
+
+
+class ConfirmReferralRequest(BaseModel):
+    share_consent: bool
+
+
+class ReferralStatusUpdateRequest(BaseModel):
+    status: Literal[
+        "contacted_provider",
+        "submitted_to_provider",
+        "provider_accepted",
+        "provider_declined",
+        "completed",
+        "cancelled",
+    ]
+    notes: str = Field(min_length=10, max_length=2000)
+
+
 class SessionDetailResponse(BaseModel):
     session_id: str
     state: str
@@ -36,6 +57,7 @@ class SessionDetailResponse(BaseModel):
     matches: list[dict]
     care_recommendation: dict | None = None
     referral: dict | None = None
+    contact_verified: bool = False
 
 
 class OperatorSessionResponse(BaseModel):

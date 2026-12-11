@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
@@ -27,12 +28,14 @@ from app.db.tables import (
     IntakeRecordORM,
     MatchRecordORM,
     MessageRecord,
+    ProviderRecordORM,
+    ReferralEventRecordORM,
     ReferralRecordORM,
     SessionRecord,
 )
 from app.matching.engine import match_providers
 from app.models.enums import ConversationState as ConversationStateEnum
-from app.models.intake import IntakeRecord
+from app.models.intake import ConsentInfo, IntakeRecord, SafetyInfo
 from app.services.intake_extraction import (
     apply_decision_makers_from_message,
     extract_state_owned_rules,
@@ -155,8 +158,22 @@ def _populate_provider_matches(
             rationale=recommendation.rationale,
         )
     )
-    providers = list_provider_records(db)
-    matches = match_providers(intake, providers, limit=3)
+    providers = list_provider_records(
+        db,
+        include_demo=(
+            get_settings().app_env != "production" or get_settings().public_demo_mode
+        ),
+    )
+    provider_statuses = {
+        row.id: row.verification_status
+        for row in db.query(ProviderRecordORM).filter_by(is_active=True).all()
+    }
+    matches = match_providers(
+        intake,
+        providers,
+        limit=3,
+        verification_status_by_id=provider_statuses,
+    )
     matches_data = [match.model_dump() for match in matches]
     for match in matches:
         db.add(
@@ -182,6 +199,38 @@ def create_session(db: Session) -> SessionRecord:
     )
     greeting = STATE_PROMPTS[ConversationState.GREETING]
     db.add(MessageRecord(session_id=session.id, role="assistant", content=greeting))
+    db.flush()
+    return session
+
+
+def create_resumed_session(db: Session, intake: IntakeRecord) -> SessionRecord:
+    from app.models.enums import ConversationState
+
+    intake.consent = ConsentInfo()
+    intake.safety = SafetyInfo()
+    initial_state = ConversationState.DISCLOSURE_AND_CONSENT.value
+    session = SessionRecord(current_state=initial_state)
+    db.add(session)
+    db.flush()
+    db.add(
+        IntakeRecordORM(
+            session_id=session.id,
+            structured_json=intake.model_dump(mode="json"),
+            completion_percent=intake.completion_percent(),
+            current_state=initial_state,
+        )
+    )
+    db.add(
+        MessageRecord(
+            session_id=session.id,
+            role="assistant",
+            content=(
+                "Welcome back. Your saved care profile is ready for this visit. "
+                "I will ask you to confirm the details before matching, and will ask "
+                "again before sharing anything with a provider. May I use it to continue?"
+            ),
+        )
+    )
     db.flush()
     return session
 
@@ -242,6 +291,14 @@ def prepare_user_message_turn(
         assert consent_kind is not None
         if should_interpret_as_consent_answer(content, consent_kind, history):
             consent_outcome = process_consent_turn(intake, content, consent_kind)
+            if (
+                current_state == ConversationStateEnum.DISCLOSURE_AND_CONSENT
+                and intake.caller.phone
+                and intake.consent.consent_to_store_information is False
+            ):
+                intake = IntakeRecord(
+                    consent=ConsentInfo(consent_to_store_information=False)
+                )
         else:
             _extract_intake_fields(
                 intake,
@@ -451,34 +508,112 @@ def _extract_intake_fields(
     )
 
 
-def select_provider(db: Session, session_id: str, provider_id: str) -> dict:
+def select_provider(
+    db: Session,
+    session_id: str,
+    provider_id: str,
+    *,
+    allow_demo: bool,
+) -> dict:
     session = db.get(SessionRecord, session_id)
     if session is None:
         raise ValueError("Session not found")
-    intake = IntakeRecord.model_validate(session.intake.structured_json if session.intake else {})
-    referral = ReferralRecordORM(
-        session_id=session_id,
-        provider_id=provider_id,
-        status="pending",
-        validation_snapshot=intake.model_dump(),
+    match = (
+        db.query(MatchRecordORM)
+        .filter_by(session_id=session_id, provider_id=provider_id)
+        .one_or_none()
     )
-    db.merge(referral)
+    if match is None:
+        raise ValueError("Provider is not among this session's matches")
+    provider = db.get(ProviderRecordORM, provider_id)
+    if (
+        provider is None
+        or not provider.is_active
+        or (
+            provider.verification_status != "verified"
+            and not (allow_demo and provider.verification_status == "demo")
+        )
+    ):
+        raise ValueError("Provider is not currently eligible for referral")
+
+    intake = IntakeRecord.model_validate(session.intake.structured_json if session.intake else {})
+    referral = db.query(ReferralRecordORM).filter_by(session_id=session_id).one_or_none()
+    if referral is None:
+        referral = ReferralRecordORM(session_id=session_id)
+        db.add(referral)
+    referral.provider_id = provider_id
+    referral.status = "awaiting_confirmation"
+    referral.validation_snapshot = intake.model_dump(mode="json")
     db.flush()
-    return {"session_id": session_id, "provider_id": provider_id, "status": "pending"}
+    return {
+        "session_id": session_id,
+        "provider_id": provider_id,
+        "status": referral.status,
+    }
 
 
-def confirm_referral(db: Session, session_id: str) -> dict:
+def confirm_referral(
+    db: Session,
+    session_id: str,
+    *,
+    share_consent: bool,
+    contact_verified: bool,
+    is_production: bool,
+) -> dict:
     session = db.get(SessionRecord, session_id)
     if session is None:
         raise ValueError("Session not found")
     intake = IntakeRecord.model_validate(session.intake.structured_json if session.intake else {})
     if intake.consent.consent_to_contact is not True:
         raise ValueError("Consent to contact is required")
+    if intake.consent.consent_to_store_information is not True:
+        raise ValueError("Consent to store information is required")
+    if not share_consent:
+        raise ValueError("Consent to share information with this provider is required")
+    if is_production and not contact_verified:
+        raise ValueError("Verify the contact phone before submitting a referral")
+
     referral = db.query(ReferralRecordORM).filter_by(session_id=session_id).one_or_none()
     if referral is None:
         raise ValueError("No provider selected")
-    referral.status = "mock_complete"
-    session.status = "completed"
+    provider = db.get(ProviderRecordORM, referral.provider_id)
+    if (
+        provider is None
+        or not provider.is_active
+        or (
+            provider.verification_status != "verified"
+            and not (not is_production and provider.verification_status == "demo")
+        )
+    ):
+        raise ValueError("The selected provider is no longer available for referral")
+
+    now = datetime.now(UTC)
+    intake.consent.consent_to_share_with_matched_providers = True
+    if session.intake is not None:
+        session.intake.structured_json = intake.model_dump(mode="json")
+    referral.validation_snapshot = intake.model_dump(mode="json")
+    referral.share_consent_at = now
+    referral.contact_verified_at = session.phone_verified_at if contact_verified else None
+    from_status = referral.status
+    if is_production:
+        if from_status != "awaiting_confirmation":
+            raise ValueError("The referral is no longer awaiting confirmation")
+        referral.status = "pending_operator_review"
+        db.add(
+            ReferralEventRecordORM(
+                referral_id=referral.id,
+                event="family_submitted",
+                from_status=from_status,
+                to_status=referral.status,
+                actor_type="family",
+                actor_id=session_id,
+                notes="Family consented to share the care summary and verified contact details.",
+                metadata_json={"share_consent": True, "contact_verified": True},
+            )
+        )
+    else:
+        referral.status = "mock_complete"
+        session.status = "completed"
     db.flush()
     return {
         "session_id": session_id,

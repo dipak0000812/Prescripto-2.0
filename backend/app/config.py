@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from cryptography.fernet import Fernet
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -19,10 +20,17 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_model: str = "llama-3.1-8b-instant"
+    auth0_domain: str = ""
+    auth0_audience: str = ""
+    vite_auth0_domain: str = ""
+    vite_auth0_client_id: str = ""
+    vite_auth0_audience: str = ""
+    vite_contact_phone: str = ""
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     redact_logs: bool = True
     enable_transcript_persistence: bool = True
-    transcript_retention_days: int = 7
+    transcript_retention_days: int = Field(default=7, gt=0, le=365)
+    session_access_ttl_hours: int = Field(default=168, gt=0, le=720)
     enable_ollama: bool = True
     ollama_max_retries: int = 2
     llm_max_retries: int = 2
@@ -31,6 +39,12 @@ class Settings(BaseSettings):
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""
     twilio_phone_number: str = ""
+    twilio_verify_service_sid: str = ""
+    family_profile_encryption_key: str = ""
+    enable_email_notifications: bool = False
+    resend_api_key: str = ""
+    email_from_address: str = ""
+    staff_notification_email: str = ""
     public_base_url: str = ""
     public_websocket_url: str = ""
     piper_voice_id: str = "en_US-lessac-medium"
@@ -38,16 +52,100 @@ class Settings(BaseSettings):
     telephony_scripted_replies: bool = True
     public_demo_mode: bool = False
     demo_max_messages_per_session: int = 50
+    seed_demo_providers: bool = True
 
     @property
     def telephony_configured(self) -> bool:
         if self.public_demo_mode:
             return False
-        return bool(self.enable_telephony and self.public_websocket_url)
+        return bool(
+            self.enable_telephony
+            and self.twilio_account_sid
+            and self.twilio_auth_token
+            and self.public_base_url.startswith("https://")
+            and self.public_websocket_url.startswith("wss://")
+        )
 
     @property
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def auth0_issuer(self) -> str:
+        domain = self.auth0_domain.strip().rstrip("/")
+        if domain.startswith("https://"):
+            return f"{domain}/"
+        return f"https://{domain}/"
+
+    @property
+    def auth0_configured(self) -> bool:
+        return bool(self.auth0_domain.strip() and self.auth0_audience.strip())
+
+    @property
+    def should_seed_demo_providers(self) -> bool:
+        return self.seed_demo_providers and (
+            self.app_env.strip().lower() != "production" or self.public_demo_mode
+        )
+
+    @property
+    def twilio_verification_configured(self) -> bool:
+        return bool(
+            self.twilio_account_sid.strip()
+            and self.twilio_auth_token.strip()
+            and self.twilio_verify_service_sid.strip()
+        )
+
+    @property
+    def family_profile_encryption_configured(self) -> bool:
+        key = self.family_profile_encryption_key.strip().encode()
+        if not key:
+            return False
+        try:
+            Fernet(key)
+        except (ValueError, TypeError):
+            return False
+        return True
+
+    def validate_production_settings(self) -> None:
+        if self.app_env.strip().lower() != "production":
+            return
+        missing: list[str] = []
+        if not self.auth0_configured:
+            missing.append("AUTH0_DOMAIN and AUTH0_AUDIENCE")
+        if not self.use_alembic:
+            missing.append("USE_ALEMBIC=true")
+        if not self.database_url.startswith(("postgresql://", "postgresql+")):
+            missing.append("PostgreSQL DATABASE_URL")
+        if self.public_demo_mode:
+            if self.inference_provider.strip().lower() != "groq" or not self.groq_api_key.strip():
+                missing.append("LLM_PROVIDER=groq and GROQ_API_KEY for evaluation demo mode")
+            if not self.seed_demo_providers:
+                missing.append("SEED_DEMO_PROVIDERS=true for evaluation demo mode")
+        elif self.inference_provider.strip().lower() != "ollama" or not self.enable_ollama:
+            missing.append("LLM_PROVIDER=ollama and ENABLE_OLLAMA=true")
+        if not self.public_demo_mode and not self.twilio_verification_configured:
+            missing.append("Twilio Verify credentials and TWILIO_VERIFY_SERVICE_SID")
+        if not self.public_demo_mode and not self.family_profile_encryption_configured:
+            missing.append("FAMILY_PROFILE_ENCRYPTION_KEY")
+        if not self.public_demo_mode and not self.enable_email_notifications:
+            missing.append("ENABLE_EMAIL_NOTIFICATIONS=true")
+        if not self.public_demo_mode and self.enable_email_notifications:
+            if not self.resend_api_key.strip():
+                missing.append("RESEND_API_KEY")
+            if not self.email_from_address.strip():
+                missing.append("EMAIL_FROM_ADDRESS")
+            if not self.staff_notification_email.strip():
+                missing.append("STAFF_NOTIFICATION_EMAIL")
+        if self.enable_telephony and not self.telephony_configured:
+            missing.append(
+                "ENABLE_TELEPHONY=true with Twilio credentials and HTTPS/WSS public endpoints"
+            )
+        if self.enable_telephony and not self.twilio_phone_number.strip():
+            missing.append("TWILIO_PHONE_NUMBER for inbound voice service")
+        if missing:
+            raise ValueError(
+                "Production configuration is incomplete: " + "; ".join(missing)
+            )
 
 
 @lru_cache

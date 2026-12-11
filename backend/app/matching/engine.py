@@ -5,13 +5,12 @@ from app.models.match import MatchResult
 from app.models.provider import ProviderRecord
 
 WEIGHTS = {
-    "care_fit": 0.35,
-    "budget_fit": 0.20,
-    "location_fit": 0.15,
-    "availability_fit": 0.10,
-    "preference_fit": 0.10,
-    "quality_fit": 0.05,
-    "referral_fit": 0.05,
+    "care_fit": 0.35 / 0.95,
+    "budget_fit": 0.20 / 0.95,
+    "location_fit": 0.15 / 0.95,
+    "availability_fit": 0.10 / 0.95,
+    "preference_fit": 0.10 / 0.95,
+    "quality_fit": 0.05 / 0.95,
 }
 
 
@@ -20,6 +19,7 @@ def match_providers(
     providers: list[ProviderRecord],
     *,
     limit: int = 3,
+    verification_status_by_id: dict[str, str] | None = None,
 ) -> list[MatchResult]:
     scored: list[MatchResult] = []
     for provider in providers:
@@ -30,12 +30,22 @@ def match_providers(
         scored.append(
             MatchResult(
                 provider_id=provider.id,
+                provider_name=provider.name,
+                provider_type=provider.provider_type,
+                city=provider.address.city,
+                state=provider.address.state,
+                postal_code=provider.address.postal_code,
+                monthly_min=provider.pricing.monthly_min,
+                monthly_max=provider.pricing.monthly_max,
+                languages=provider.languages,
+                verification_status=(verification_status_by_id or {}).get(
+                    provider.id,
+                    "sample",
+                ),
                 score=round(score, 2),
                 rank=0,
                 strengths=strengths,
                 concerns=concerns,
-                referral_eligible=provider.referral.eligible,
-                estimated_referral_value=provider.referral.estimated_bounty,
             )
         )
 
@@ -48,6 +58,8 @@ def match_providers(
 
 def _hard_disqualifiers(intake: IntakeRecord, provider: ProviderRecord) -> list[str]:
     reasons: list[str] = []
+    if provider.availability.status == "unavailable":
+        reasons.append("provider is not accepting referrals")
     budget_max = intake.financial.monthly_budget_max
     if budget_max is not None and provider.pricing.monthly_min > budget_max:
         reasons.append("minimum price above caller budget")
@@ -90,8 +102,6 @@ def _score_provider(
     availability_fit = 70.0 if provider.availability.status != "unavailable" else 20.0
     preference_fit = _preference_fit(intake, provider, strengths, concerns)
     quality_fit = min(provider.quality.rating / 5.0, 1.0) * 100
-    referral_fit = 100.0 if provider.referral.eligible else 0.0
-
     total = (
         care_fit * WEIGHTS["care_fit"]
         + budget_fit * WEIGHTS["budget_fit"]
@@ -99,7 +109,6 @@ def _score_provider(
         + availability_fit * WEIGHTS["availability_fit"]
         + preference_fit * WEIGHTS["preference_fit"]
         + quality_fit * WEIGHTS["quality_fit"]
-        + referral_fit * WEIGHTS["referral_fit"]
     )
     return total, strengths, concerns
 

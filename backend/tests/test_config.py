@@ -1,3 +1,6 @@
+import pytest
+from cryptography.fernet import Fernet
+
 from app.config import Settings, clear_settings_cache
 from app.db.database import normalize_database_url
 
@@ -41,3 +44,149 @@ def test_database_url_uses_sync_psycopg_driver() -> None:
     assert normalize_database_url(
         "postgresql://user:pass@db.example/zenkai"
     ) == "postgresql+psycopg://user:pass@db.example/zenkai"
+
+
+def test_telephony_requires_credentials_and_public_endpoints() -> None:
+    configured = Settings(
+        _env_file=None,
+        enable_telephony=True,
+        twilio_account_sid="AC-test",
+        twilio_auth_token="test-token",
+        public_base_url="https://example.ngrok.app",
+        public_websocket_url="wss://example.ngrok.app/twilio/media",
+    )
+    assert configured.telephony_configured
+
+    missing_token = Settings(
+        _env_file=None,
+        enable_telephony=True,
+        twilio_account_sid="AC-test",
+        public_base_url="https://example.ngrok.app",
+        public_websocket_url="wss://example.ngrok.app/twilio/media",
+    )
+    assert not missing_token.telephony_configured
+
+    public_demo = Settings(
+        _env_file=None,
+        enable_telephony=True,
+        twilio_account_sid="AC-test",
+        twilio_auth_token="test-token",
+        public_base_url="https://example.ngrok.app",
+        public_websocket_url="wss://example.ngrok.app/twilio/media",
+        public_demo_mode=True,
+    )
+    assert not public_demo.telephony_configured
+
+
+def test_production_settings_require_private_llm_auth_and_verify() -> None:
+    incomplete = Settings(_env_file=None, app_env="production")
+    try:
+        incomplete.validate_production_settings()
+    except ValueError as exc:
+        assert "AUTH0_DOMAIN and AUTH0_AUDIENCE" in str(exc)
+        assert "TWILIO_VERIFY_SERVICE_SID" in str(exc)
+        assert "FAMILY_PROFILE_ENCRYPTION_KEY" in str(exc)
+        assert "ENABLE_EMAIL_NOTIFICATIONS=true" in str(exc)
+    else:
+        raise AssertionError("Incomplete production settings were accepted")
+
+    ready = Settings(
+        _env_file=None,
+        app_env="production",
+        database_url="postgresql+asyncpg://zenkai:secret@postgres:5432/zenkai",
+        auth0_domain="tenant.example.auth0.com",
+        auth0_audience="https://api.zenkai.example",
+        use_alembic=True,
+        enable_ollama=True,
+        twilio_account_sid="AC-test",
+        twilio_auth_token="verify-token",
+        twilio_verify_service_sid="VA-test",
+        family_profile_encryption_key=Fernet.generate_key().decode(),
+        enable_email_notifications=True,
+        resend_api_key="re_test",
+        email_from_address="Zenkai <care@example.org>",
+        staff_notification_email="staff@example.org",
+        public_demo_mode=False,
+    )
+    ready.validate_production_settings()
+    assert not ready.should_seed_demo_providers
+
+
+def test_family_profile_encryption_key_must_be_a_fernet_key() -> None:
+    settings = Settings(
+        _env_file=None,
+        family_profile_encryption_key="not-a-valid-fernet-key",
+    )
+    assert not settings.family_profile_encryption_configured
+
+
+def test_production_voice_requires_credentials_endpoints_and_number() -> None:
+    settings = Settings(
+        _env_file=None,
+        app_env="production",
+        database_url="postgresql+asyncpg://zenkai:secret@postgres:5432/zenkai",
+        auth0_domain="tenant.example.auth0.com",
+        auth0_audience="https://api.zenkai.example",
+        use_alembic=True,
+        inference_provider="ollama",
+        enable_ollama=True,
+        twilio_account_sid="AC-test",
+        twilio_auth_token="voice-token",
+        twilio_verify_service_sid="VA-test",
+        family_profile_encryption_key=Fernet.generate_key().decode(),
+        enable_email_notifications=True,
+        resend_api_key="re_test",
+        email_from_address="Zenkai <care@example.org>",
+        staff_notification_email="staff@example.org",
+        enable_telephony=True,
+        public_base_url="https://zenkai.example",
+        public_websocket_url="wss://zenkai.example/twilio/media",
+    )
+    try:
+        settings.validate_production_settings()
+    except ValueError as exc:
+        assert "TWILIO_PHONE_NUMBER" in str(exc)
+    else:
+        raise AssertionError("Voice configuration without an inbound number was accepted")
+
+    settings.twilio_phone_number = "+919876543210"
+    settings.validate_production_settings()
+
+
+def test_production_evaluation_demo_allows_groq_and_seeded_demo_catalogue() -> None:
+    settings = Settings(
+        _env_file=None,
+        app_env="production",
+        database_url="postgresql+psycopg://zenkai:secret@db.example/zenkai",
+        auth0_domain="tenant.example.auth0.com",
+        auth0_audience="https://api.zenkai.example",
+        inference_provider="groq",
+        groq_api_key="test-key",
+        enable_ollama=False,
+        use_alembic=True,
+        public_demo_mode=True,
+        seed_demo_providers=True,
+    )
+
+    settings.validate_production_settings()
+    assert settings.should_seed_demo_providers
+
+
+def test_production_without_demo_still_requires_ollama_and_verify() -> None:
+    settings = Settings(
+        _env_file=None,
+        app_env="production",
+        database_url="postgresql+psycopg://zenkai:secret@db.example/zenkai",
+        auth0_domain="tenant.example.auth0.com",
+        auth0_audience="https://api.zenkai.example",
+        inference_provider="groq",
+        groq_api_key="test-key",
+        enable_ollama=False,
+        use_alembic=True,
+    )
+
+    with pytest.raises(ValueError) as error:
+        settings.validate_production_settings()
+    assert "LLM_PROVIDER=ollama" in str(error.value)
+    assert "TWILIO_VERIFY_SERVICE_SID" in str(error.value)
+    assert not settings.should_seed_demo_providers

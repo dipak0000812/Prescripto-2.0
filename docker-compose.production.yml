@@ -1,0 +1,68 @@
+services:
+  postgres:
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-zenkai}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a unique POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-zenkai}
+
+  backend:
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-zenkai}:${POSTGRES_PASSWORD:?Set a unique POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-zenkai}
+      LLM_PROVIDER: ollama
+      ENABLE_OLLAMA: "true"
+      OLLAMA_BASE_URL: http://ollama:11434
+      USE_ALEMBIC: "true"
+      SEED_DEMO_PROVIDERS: "false"
+      PUBLIC_DEMO_MODE: "false"
+      REDACT_LOGS: "true"
+      ENABLE_TRANSCRIPT_PERSISTENCE: "true"
+      AUTH0_DOMAIN: ${AUTH0_DOMAIN:?Set AUTH0_DOMAIN}
+      AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:?Set AUTH0_AUDIENCE}
+      VITE_AUTH0_DOMAIN: ${VITE_AUTH0_DOMAIN:?Set VITE_AUTH0_DOMAIN}
+      VITE_AUTH0_CLIENT_ID: ${VITE_AUTH0_CLIENT_ID:?Set VITE_AUTH0_CLIENT_ID}
+      VITE_AUTH0_AUDIENCE: ${VITE_AUTH0_AUDIENCE:?Set VITE_AUTH0_AUDIENCE}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:?Set TWILIO_ACCOUNT_SID}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:?Set TWILIO_AUTH_TOKEN}
+      TWILIO_VERIFY_SERVICE_SID: ${TWILIO_VERIFY_SERVICE_SID:?Set TWILIO_VERIFY_SERVICE_SID}
+      FAMILY_PROFILE_ENCRYPTION_KEY: ${FAMILY_PROFILE_ENCRYPTION_KEY:?Set FAMILY_PROFILE_ENCRYPTION_KEY}
+      ENABLE_EMAIL_NOTIFICATIONS: "true"
+      RESEND_API_KEY: ${RESEND_API_KEY:?Set RESEND_API_KEY}
+      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:?Set EMAIL_FROM_ADDRESS}
+      STAFF_NOTIFICATION_EMAIL: ${STAFF_NOTIFICATION_EMAIL:?Set STAFF_NOTIFICATION_EMAIL}
+      CORS_ORIGINS: https://${DOMAIN:?Set DOMAIN}
+      PUBLIC_BASE_URL: https://${DOMAIN:?Set DOMAIN}
+      PUBLIC_WEBSOCKET_URL: wss://${DOMAIN:?Set DOMAIN}/twilio/media
+
+  frontend:
+    build:
+      args:
+        VITE_API_BASE_URL: ""
+        VITE_PUBLIC_DEMO: "false"
+        VITE_CONTACT_PHONE: ${VITE_CONTACT_PHONE:-}
+        VITE_AUTH0_DOMAIN: ${VITE_AUTH0_DOMAIN:?Set VITE_AUTH0_DOMAIN}
+        VITE_AUTH0_CLIENT_ID: ${VITE_AUTH0_CLIENT_ID:?Set VITE_AUTH0_CLIENT_ID}
+        VITE_AUTH0_AUDIENCE: ${VITE_AUTH0_AUDIENCE:?Set VITE_AUTH0_AUDIENCE}
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN to a DNS name pointing at this host}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:

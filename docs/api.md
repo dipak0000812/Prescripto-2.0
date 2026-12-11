@@ -99,7 +99,11 @@ Record user's provider choice (status `pending`).
 
 ### `POST /sessions/{session_id}/confirm-referral`
 
-Validate consent and mark referral `mock_complete`. Requires `consent.consent_to_contact === true` and a prior provider selection.
+Validate consent and submit a provider-specific referral. In public demo mode
+the result is simulated; in real production it enters `pending_operator_review`
+for staff-assisted coordination. Requires a provider selection, contact/store
+consent, and explicit sharing consent. Production also requires phone
+verification.
 
 **Response**
 
@@ -107,9 +111,50 @@ Validate consent and mark referral `mock_complete`. Requires `consent.consent_to
 {
   "session_id": "uuid",
   "provider_id": "provider_001",
-  "status": "mock_complete"
+  "status": "pending_operator_review"
 }
 ```
+
+### `POST /sessions/{session_id}/saved-profile`
+
+Save a reusable care profile only after session phone verification and an
+explicit `save_for_future` choice. The profile is encrypted and expires after
+90 days; this does not save the transcript or prior sharing/consent choices.
+
+```json
+{ "save_for_future": true }
+```
+
+### `POST /family-profiles/resume/start`
+
+Request an SMS code for a saved profile. The response is intentionally generic
+to avoid revealing whether a phone number has a profile.
+
+```json
+{ "phone": "+919876543210" }
+```
+
+### `POST /family-profiles/resume/verify`
+
+Verify the code and return profile summaries plus a short-lived, single-use
+resume token. The token must be used within five minutes.
+
+### `POST /family-profiles/resume`
+
+Exchange `profile_id` and `resume_token` for a fresh session. The response
+includes the new session cookie; previous transcripts and consent choices are
+not restored.
+
+### `POST /family-profiles/delete`
+
+Delete the saved profile using the same single-use token returned after phone
+verification.
+
+### `GET /admin/access`
+
+Return the authenticated caller's own Auth0 permission claims. The staff UI
+uses these claims to show provider-review and referral-coordination sections
+independently; API routes still enforce permissions server-side.
 
 ## Errors
 
