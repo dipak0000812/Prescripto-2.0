@@ -22,24 +22,24 @@ const challenges = [
     title: "Fragmented Discovery",
     description:
       "Families spend days calling unverified directories after a sudden hospital discharge or stroke.",
-    stat: "48+ hrs",
-    label: "lost in coordination",
+    stat: "Care options",
+    label: "can be difficult to compare",
     tone: "blue",
   },
   {
     title: "Form & Jargon Fatigue",
     description:
       "Stressed caregivers and seniors struggle with rigid medical portals and complex clinical terms.",
-    stat: "65%",
-    label: "form drop-off rate",
+    stat: "One chat",
+    label: "instead of a long intake form",
     tone: "violet",
   },
   {
     title: "Privacy & Cost Confusion",
     description:
       "Unclear ₹ pricing and sharing sensitive medical history over unencrypted third-party apps.",
-    stat: "100%",
-    label: "local PII protection",
+    stat: "Your choice",
+    label: "sharing requires your consent",
     tone: "orange",
   },
 ];
@@ -52,15 +52,15 @@ const steps = [
     color: "#2563eb",
   },
   {
-    title: "AI Clinical Triage & Matching",
+    title: "Care guidance & sample matching",
     description:
-      "Local AI assesses care urgency and ranks care options in Pune, Mumbai, Bengaluru, and Delhi by specialty and language.",
+      "The app suggests a care category and ranks sample providers using care needs, location, budget, and preferences.",
     color: "#8b5cf6",
   },
   {
-    title: "One-Click Structured Referral",
+    title: "Consent-led next steps",
     description:
-      "With your consent and verified contact, send a structured referral request to Zenkai's care-navigation team for provider handoff.",
+      "The public demo records a simulation. In configured production, a consented request goes to Zenkai staff for manual coordination.",
     color: "#f97316",
   },
 ];
@@ -68,38 +68,38 @@ const steps = [
 const innovations = [
   {
     title: "Conversational Intake Agent",
-    description: "Guided clinical slot-filling without rigid forms.",
-    tag: "Local Ollama LLaMA 3.2",
+    description: "A guided conversation collects care and contact details step by step.",
+    tag: "Configured model + rules fallback",
     color: "violet",
   },
   {
     title: "Voice-First Accessibility",
-    description: "Hands-free speech input and voice synthesis for seniors.",
-    tag: "Real-Time Speech API",
+    description: "Optional browser speech input and spoken replies where supported.",
+    tag: "English speech; browser-dependent",
     color: "rose",
   },
   {
-    title: "100% Local Privacy",
-    description: "Patient medical history stays on local infrastructure.",
-    tag: "Zero Cloud PII",
+    title: "Consent and data controls",
+    description: "Data processing depends on deployment settings; provider sharing requires a separate confirmation.",
+    tag: "Review deployment privacy",
     color: "amber",
   },
   {
-    title: "PIN-Code & Language Match",
-    description: "Match six-digit Indian PIN codes and Marathi, Hindi, or English.",
-    tag: "Regional Triage",
+    title: "PIN-code and language matching",
+    description: "Location and language preferences contribute to deterministic ranking of available listings.",
+    tag: "Rule-based matching",
     color: "emerald",
   },
   {
     title: "Transparent ₹ Budgeting",
-    description: "Find care options within a family's monthly rupee budget.",
-    tag: "INR Cost Engine",
+    description: "Compare listed sample price ranges with the family's stated monthly budget.",
+    tag: "INR sample price ranges",
     color: "blue",
   },
   {
-    title: "Closed-Loop Referrals",
-    description: "Create a structured handoff with provider details and a care plan.",
-    tag: "End-to-End Workflow",
+    title: "Staff-assisted referrals",
+    description: "Production requests enter staff review; the public demo does not contact providers.",
+    tag: "Manual provider handoff",
     color: "cyan",
   },
 ];
@@ -111,7 +111,7 @@ const toolkit = [
   "Indian PIN Code Validation",
   "Marathi / Hindi / English Care Tags",
   "Structured Referral Summary",
-  "Local PostgreSQL Persistence",
+  "Database-backed sessions with retention",
   "Zero Login Friction",
 ];
 
@@ -325,17 +325,23 @@ function LandingPage({
             <Reveal>
               <div className="hero-kicker">
                 <span className="status-dot" />
-                PRIVATE, HUMAN-CENTRED CARE NAVIGATION
+                CONSENT-LED CARE NAVIGATION
               </div>
               <h1>
                 Compassionate elder care
-                <span className="hero-gradient">guided by private AI</span>
+                <span className="hero-gradient">guided by clear steps</span>
               </h1>
             </Reveal>
             <Reveal delay={90}>
               <p className="hero-description">
-                Navigate post-hospital recovery, home nursing, and senior living in minutes.
-                Voice-first. 100% local &amp; private. No complex forms.
+                Explore home care, recovery support, and senior living options through a guided
+                conversation. Type or use browser speech when available.
+              </p>
+            </Reveal>
+            <Reveal delay={125}>
+              <p className="deployment-note" role="note">
+                Evaluation deployments may process messages with a hosted AI provider. Use only
+                fictional details; provider listings and referrals are simulated.
               </p>
             </Reveal>
             <Reveal delay={160}>
@@ -385,7 +391,7 @@ function LandingPage({
         <section className="preview-section" aria-labelledby="preview-title">
           <Reveal className="section-heading centered">
             <p className="section-eyebrow">The Navigator</p>
-            <h2 id="preview-title">Empathetic guidance.<br /><span>Clinical precision.</span></h2>
+            <h2 id="preview-title">Empathetic guidance.<br /><span>Clear next steps.</span></h2>
           </Reveal>
 
           <Reveal className="macbook-wrap" delay={100}>
@@ -408,7 +414,7 @@ function LandingPage({
                     </button>
                   ))}
                 </div>
-                <span className="local-badge"><span /> 100% Local AI</span>
+                <span className="local-badge"><span /> ILLUSTRATIVE DEMO</span>
               </div>
               <div className="browser-bar">
                 <div className="traffic-lights" aria-hidden="true"><i /><i /><i /></div>
@@ -422,7 +428,7 @@ function LandingPage({
                   <span className="side-link selected">◉ <span>New intake</span></span>
                   <span className="side-link">⌂ <span>Care pathways</span></span>
                   <span className="side-link">▤ <span>Referral summary</span></span>
-                  <div className="privacy-note"><span>✦</span><div><strong>Private by design</strong><small>Local AI session</small></div></div>
+                  <div className="privacy-note"><span>✦</span><div><strong>Sample scenario</strong><small>Fictional details</small></div></div>
                 </aside>
                 <div className="preview-content">
                   <div className="preview-content-top">
@@ -436,14 +442,14 @@ function LandingPage({
                         <p>I can help you explore care after your father&apos;s stroke. What kind of support would feel most helpful right now?</p>
                       </div>
                       <div className="case-card">
-                        <div className="case-card-heading"><span>TRIAGE SNAPSHOT</span><span className="case-tag">POST-HOSPITAL</span></div>
+                        <div className="case-card-heading"><span>CARE SUMMARY</span><span className="case-tag">SAMPLE CASE</span></div>
                         <div className="case-details">
                           <div><small>CARE RECIPIENT</small><strong>76-year-old father</strong></div>
                           <div><small>LOCATION</small><strong>Kothrud, Pune · 411038</strong></div>
                           <div><small>CARE NEED</small><strong>Home nursing + Marathi physio</strong></div>
                           <div><small>MONTHLY BUDGET</small><strong>₹35,000</strong></div>
                         </div>
-                        <div className="match-summary"><span className="match-check">✓</span><strong>3 sample providers matched</strong><small>Profiles shown are fictional demo data</small></div>
+                        <div className="match-summary"><span className="match-check">✓</span><strong>3 illustrative sample listings</strong><small>Fictional demo data—not actual matches</small></div>
                       </div>
                     </>
                   ) : previewTab === "Providers" ? (
@@ -466,7 +472,7 @@ function LandingPage({
               <div className="mac-hinge" />
             </div>
             <div className="mac-base"><span /></div>
-            <p className="preview-caption">A private, guided experience. Sample listings are fictional and referrals are simulated.</p>
+            <p className="preview-caption">Illustrative preview only. Listings are fictional and referrals are simulated.</p>
           </Reveal>
         </section>
 
@@ -542,7 +548,7 @@ function LandingPage({
           <div className="section-inner">
             <Reveal className="section-heading centered">
               <div className="section-pill toolkit-pill"><i /> COMPLETE TOOLKIT</div>
-              <h2 id="toolkit-title">Clinical-Grade Care<br /><span>Navigation</span></h2>
+              <h2 id="toolkit-title">Care-Navigation<br /><span>Tools</span></h2>
               <p>Every part of the journey, in one simple workspace.</p>
             </Reveal>
             <div className="toolkit-grid">
@@ -580,7 +586,7 @@ function LandingPage({
         <div className="footer-main">
           <div className="footer-brand">
             <a className="landing-brand" href="#home"><span className="brand-symbol">Z</span><span>Zenkai</span></a>
-            <p>Privacy-first AI elder-care navigation and provider referral system.</p>
+            <p>Elder-care navigation prototype with sample provider matching.</p>
           </div>
           <div className="footer-links">
             <h3>Explore</h3>
@@ -594,11 +600,11 @@ function LandingPage({
           <div className="footer-built">
             <h3>Built With</h3>
             <div className="built-tags">
-              {["React 19", "Vite", "FastAPI", "PostgreSQL 16", "Ollama LLaMA 3.2", "Auth0", "Web Speech API"].map((tag) => <span key={tag}>{tag}</span>)}
+              {["React 19", "Vite", "FastAPI", "PostgreSQL", "Ollama / Groq (configurable)", "Auth0", "Browser speech"].map((tag) => <span key={tag}>{tag}</span>)}
             </div>
           </div>
         </div>
-        <div className="footer-bottom"><span>© 2026 Zenkai. AI-Powered Elder-Care Navigation System.</span><span>Private by design <i /> Made for families</span></div>
+        <div className="footer-bottom"><span>© 2026 Zenkai. AI-Powered Elder-Care Navigation System.</span><span>Review the data-use notice <i /> Use fictional details in evaluation</span></div>
       </footer>
       {resumeOpen ? (
         <div

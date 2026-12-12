@@ -5,7 +5,11 @@ const API_BASE =
   import.meta.env.VITE_API_BASE_URL ??
   (import.meta.env.DEV ? "http://127.0.0.1:8001" : "");
 
-export type IntakeRecord = Record<string, unknown>;
+export type IntakeRecord = Record<string, unknown> & {
+  consent?: {
+    consent_to_store_information?: boolean | null;
+  };
+};
 
 export type SessionMessage = {
   role: string;

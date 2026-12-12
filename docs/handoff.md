@@ -26,7 +26,8 @@ stroke, needing home nursing and Marathi physiotherapy near PIN code 411038, wit
 
 ## Expected flow
 
-1. Obtain storage consent and explain the limits of the service.
+1. Obtain storage consent and explain the limits of the service. Until consent is given, care
+   details are not extracted or retained; declining explains that intake cannot continue.
 2. Understand the care recipient, care needs, and urgency.
 3. Collect the preferred city/PIN code, budget, and care preferences.
 4. Confirm the summary and any follow-up permissions.

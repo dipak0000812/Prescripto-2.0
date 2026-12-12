@@ -115,6 +115,7 @@ def test_end_to_end_opener_through_summary_without_tes_as_name(
     steps = [
         OPENING,
         "yes",
+        OPENING,
         "within the next month",
         "422005 works for us.",
         "Our budget is about ₹55,000 per month.",

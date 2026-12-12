@@ -110,8 +110,10 @@ def test_storage_consent_opener_and_typo_clarification(client: TestClient, strea
     assert STORE_INFORMATION_CLARIFICATION not in first["content"]
     assert "I need a clear yes or no" not in first["content"]
     assert first["intake"]["consent"]["consent_to_store_information"] is not True
-    assert first["intake"]["location_preferences"]["postal_code"] == "422005"
-    assert first["intake"]["care_recipient"]["age"] == 82
+    assert first["intake"]["location_preferences"]["postal_code"] is None
+    assert first["intake"]["care_recipient"]["age"] is None
+    detail = client.get(f"/sessions/{session_id}").json()
+    assert OPENING not in [message["content"] for message in detail["messages"]]
 
     second = _post_turn(client, session_id, "tes", stream=stream)
     assert second["state"] == "DISCLOSURE_AND_CONSENT"
@@ -124,8 +126,52 @@ def test_storage_consent_opener_and_typo_clarification(client: TestClient, strea
     assert STORE_INFORMATION_QUESTION not in third["content"]
 
 
+def test_storage_consent_decline_explains_that_intake_cannot_continue(
+    client: TestClient,
+) -> None:
+    session = client.post("/sessions").json()
+    session_id = session["session_id"]
+    prompt = _post_turn(client, session_id, "hi", stream=False)
+    assert STORE_INFORMATION_QUESTION in prompt["content"]
+
+    first_decline = _post_turn(client, session_id, "No, I do not consent.", stream=False)
+
+    assert first_decline["intake"]["consent"]["consent_to_store_information"] is False
+    assert STORE_INFORMATION_QUESTION not in first_decline["content"]
+    assert "requires permission to save details before it can continue" in first_decline["content"]
+    assert "No referral has been created" in first_decline["content"]
+    assert first_decline["intake"]["care_recipient"]["age"] is None
+
+    second_decline = _post_turn(client, session_id, "No, I do not consent.", stream=False)
+    assert second_decline["state"] == "DISCLOSURE_AND_CONSENT"
+    assert STORE_INFORMATION_QUESTION not in second_decline["content"]
+    assert "requires permission to save details before it can continue" in second_decline["content"]
+
+    details_after_decline = (
+        "My 81-year-old parent in Pune needs overnight home care and physiotherapy."
+    )
+    blocked_details = _post_turn(client, session_id, details_after_decline, stream=False)
+    assert blocked_details["state"] == "DISCLOSURE_AND_CONSENT"
+    assert blocked_details["intake"]["care_recipient"]["age"] is None
+    assert blocked_details["matches"] is None
+    assert blocked_details["care_recommendation"] is None
+    assert STORE_INFORMATION_QUESTION not in blocked_details["content"]
+
+    detail = client.get(f"/sessions/{session_id}").json()
+    caller_messages = [
+        message["content"] for message in detail["messages"] if message["role"] == "user"
+    ]
+    assert caller_messages == []
+    assert detail["matches"] == []
+    assert detail["care_recommendation"] is None
+    assert detail["referral"] is None
+
+
 def _fill_intake_to_follow_up(client: TestClient, session_id: str) -> dict:
     """After storage consent, send turns until follow-up contact consent is asked."""
+    last = _post_turn(client, session_id, OPENING, stream=False)
+    if last["state"] == "ASSESS_CARE_NEEDS":
+        last = _post_turn(client, session_id, "She needs help around the house.", stream=False)
     last = _post_turn(client, session_id, "within the next month", stream=False)
     if last["state"] == "COLLECT_LOCATION_REQUIREMENTS":
         last = _post_turn(client, session_id, "422005 works for us.", stream=False)

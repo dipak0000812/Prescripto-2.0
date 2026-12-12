@@ -111,9 +111,11 @@ function App() {
     }
   }
 
-  async function refreshSession(id: string) {
+  async function refreshSession(id: string, preserveMessages = false) {
     const detail = await getSession(id);
-    setMessages(detail.messages);
+    if (!preserveMessages) {
+      setMessages(detail.messages);
+    }
     setMatches(detail.matches);
     setCareRecommendation(detail.care_recommendation);
     setCompletionPercent(detail.completion_percent);
@@ -156,7 +158,10 @@ function App() {
       });
       setMatches(reply.matches ?? []);
       setCareRecommendation(reply.care_recommendation);
-      await refreshSession(activeSessionId);
+      const storageConsentPending =
+        reply.state === "DISCLOSURE_AND_CONSENT"
+        && reply.intake.consent?.consent_to_store_information !== true;
+      await refreshSession(activeSessionId, storageConsentPending);
       if (shouldSpeakAssistant) {
         abortListening();
         await enqueueSpeech("assistant", reply.content);
@@ -253,9 +258,10 @@ function App() {
       return;
     }
     setError(null);
-    const allowed = await requestMicAccess();
-    if (!allowed) {
-      setError("Microphone permission was denied");
+    try {
+      await requestMicAccess();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to access the microphone");
       micEnabledRef.current = false;
       setMicEnabled(false);
       return;
@@ -457,8 +463,14 @@ function App() {
       setError("Microphone input is not supported in this browser");
       return;
     }
-    setListening(true);
     setError(null);
+    try {
+      await requestMicAccess();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to access the microphone");
+      return;
+    }
+    setListening(true);
     setLiveUserTranscript("");
     try {
       const transcript = await listenForSpeech({
@@ -708,13 +720,29 @@ function App() {
                 type="button"
                 className="secondary"
                 disabled={loading || demoRunning || !micSupported}
-                onClick={() => void startVoiceInput()}
+                onClick={() => {
+                  if (listening) {
+                    if (micEnabledRef.current) {
+                      handleDisableMic();
+                    } else {
+                      abortListening();
+                    }
+                  } else {
+                    void startVoiceInput();
+                  }
+                }}
               >
-                {listening ? "Listening…" : micEnabled ? "Speak now" : "Use mic"}
+                {listening ? "Stop listening" : micEnabled ? "Speak now" : "Use mic"}
               </button>
             </div>
           </form>
-          {error ? <p className="error">{error}</p> : null}
+          {error ? (
+            <p className="error">{error}</p>
+          ) : !micSupported ? (
+            <p className="error">
+              Microphone input is not supported in this browser. You can continue by typing.
+            </p>
+          ) : null}
         </section>
 
         <aside className="side-panel">

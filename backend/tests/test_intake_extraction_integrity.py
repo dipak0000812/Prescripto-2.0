@@ -166,6 +166,7 @@ def test_integration_sequence_preserves_intake_and_summary(db_session) -> None:
     with patch("app.services.conversation.extract_with_ollama", side_effect=mock_extract):
         process_user_message(db_session, session.id, opening)
         process_user_message(db_session, session.id, "Yes, you have my permission.")
+        process_user_message(db_session, session.id, opening)
         process_user_message(db_session, session.id, "By the end of the month.")
         process_user_message(db_session, session.id, "5000")
         process_user_message(db_session, session.id, "Yes")

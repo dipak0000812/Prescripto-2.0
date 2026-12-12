@@ -24,7 +24,14 @@ STORE_INFORMATION_QUESTION = (
 )
 
 STORE_INFORMATION_CLARIFICATION = (
-    "Sorry, I didn't quite catch that. Is it okay if I save the information you share?"
+    "Please answer yes or no first. You can describe the care situation after deciding whether "
+    "to let Zenkai save the details."
+)
+
+STORE_INFORMATION_DECLINED_RESPONSE = (
+    "Understood. This care-navigation flow requires permission to save details before it can "
+    "continue. No referral has been created. You can leave now, or give consent if you decide "
+    "to continue."
 )
 
 FOLLOW_UP_CONTACT_QUESTION = (

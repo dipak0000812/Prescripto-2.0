@@ -8,8 +8,12 @@ from app.agent.care_recommender import recommend_care_types
 from app.agent.consent_boundary import (
     FOLLOW_UP_CONTACT_QUESTION,
     PROVIDER_SHARE_QUESTION,
+    STORE_INFORMATION_DECLINED_RESPONSE,
     STORE_INFORMATION_QUESTION,
+    ConsentClassification,
+    ConsentKind,
     consent_kind_for_state,
+    consent_prompt_was_issued,
     consent_question_for_kind,
     ensure_consent_gate_state,
     is_consent_collecting_state,
@@ -267,7 +271,6 @@ def prepare_user_message_turn(
     if session is None:
         raise ValueError("Session not found")
 
-    db.add(MessageRecord(session_id=session_id, role="user", content=content))
     intake_orm = session.intake
     if intake_orm is None:
         intake_orm = IntakeRecordORM(session_id=session_id, structured_json={})
@@ -281,6 +284,10 @@ def prepare_user_message_turn(
         intake_orm.current_state = session.current_state
         current_state = ConversationStateEnum.DISCLOSURE_AND_CONSENT
 
+    storage_consent_pending = (
+        current_state == ConversationStateEnum.DISCLOSURE_AND_CONSENT
+        and intake.consent.consent_to_store_information is not True
+    )
     started_in_consent_state = consent_kind_for_state(current_state) is not None
     consent_outcome = None
     entered_follow_up_consent_gate = False
@@ -293,11 +300,18 @@ def prepare_user_message_turn(
             consent_outcome = process_consent_turn(intake, content, consent_kind)
             if (
                 current_state == ConversationStateEnum.DISCLOSURE_AND_CONSENT
-                and intake.caller.phone
                 and intake.consent.consent_to_store_information is False
             ):
-                intake = IntakeRecord(
-                    consent=ConsentInfo(consent_to_store_information=False)
+                intake = IntakeRecord(consent=ConsentInfo(consent_to_store_information=False))
+        elif (
+            current_state == ConversationStateEnum.DISCLOSURE_AND_CONSENT
+            and intake.consent.consent_to_store_information is not True
+        ):
+            if consent_prompt_was_issued(history, ConsentKind.STORE_INFORMATION):
+                consent_outcome = process_consent_turn(
+                    intake,
+                    content,
+                    ConsentKind.STORE_INFORMATION,
                 )
         else:
             _extract_intake_fields(
@@ -323,6 +337,9 @@ def prepare_user_message_turn(
             session.current_state = current_state.value
             intake_orm.current_state = current_state.value
             entered_follow_up_consent_gate = True
+
+    if not storage_consent_pending or intake.consent.consent_to_store_information is True:
+        db.add(MessageRecord(session_id=session_id, role="user", content=content))
 
     crossed_match = False
     next_state = advance_through_satisfied_states(current_state, intake)
@@ -383,7 +400,14 @@ def prepare_user_message_turn(
 
     if consent_outcome is not None and reply_override is None:
         if consent_outcome.consent_resolved:
-            reply_override = fallback
+            if (
+                consent_outcome.classification == ConsentClassification.NEGATIVE
+                and started_in_consent_state
+                and current_state == ConversationStateEnum.DISCLOSURE_AND_CONSENT
+            ):
+                reply_override = STORE_INFORMATION_DECLINED_RESPONSE
+            else:
+                reply_override = fallback
         else:
             reply_override = consent_outcome.scripted_reply
 

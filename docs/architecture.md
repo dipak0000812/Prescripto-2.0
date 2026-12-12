@@ -3,7 +3,8 @@
 ## Design principles
 
 1. **Structured over free-form** — the state machine owns transitions; the LLM assists with phrasing and extraction on web.
-2. **Local-first privacy** — user intake stays on-machine via Ollama; no hosted LLM APIs.
+2. **Deployment-aware privacy** — local development uses Ollama; the evaluation deployment can
+   send prompt context to hosted Groq. Public demos must use synthetic details.
 3. **Explainable matching** — deterministic scoring with human-readable strengths/concerns.
 4. **One conversation engine** — web and phone share `services/conversation.py`; only transport differs.
 
@@ -33,7 +34,8 @@ flowchart TB
         Conv[Conversation service]
         SM[State machine]
         Extract[Intake extraction]
-        Ollama[Ollama client]
+        Ollama[Local Ollama]
+        Groq[Optional hosted Groq]
         Rec[Care recommender]
         Match[Matching engine]
         Safety[Safety detection]
@@ -56,6 +58,7 @@ flowchart TB
     Browser -->|REST + SSE| SessionAPI
     Pipecat -->|transcripts| Conv
     Conv --> Ollama
+    Conv -. evaluation configuration .-> Groq
     SessionAPI --> PG
     TwilioAPI --> PG
     Match --> Seed
@@ -90,13 +93,13 @@ zenkai/
 │   │   ├── security/        # Log redaction
 │   │   ├── services/        # Conversation, Ollama, extraction, Twilio
 │   │   └── voice/           # Pipecat pipeline, Zenkai processor
-│   └── tests/               # pytest suite (71 tests)
+│   └── tests/               # pytest suite
 ├── frontend/                # React + Vite + TypeScript
 ├── data/
-│   └── providers.json       # 18 synthetic NYC-area providers
+│   └── providers.json       # 27 fictional Indian provider records
 ├── docs/                    # This documentation set
 ├── scripts/                 # test, lint, pre-push gate, telephony-dev
-└── docker-compose.yml       # Postgres 16
+└── docker-compose.yml       # PostgreSQL, Ollama, API, and frontend
 ```
 
 ## Request flow — web message

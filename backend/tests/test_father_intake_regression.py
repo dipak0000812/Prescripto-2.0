@@ -49,7 +49,7 @@ def test_father_scenario_intake_and_summary(db_session) -> None:
     steps = [
         OPENER,
         "I agree",
-        CARE_NEEDS,
+        f"{OPENER} {CARE_NEEDS}",
         "87",
         "Soon. Within the week if we can schedule it.",
         "422001",

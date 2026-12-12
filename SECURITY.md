@@ -11,11 +11,20 @@ Zenkai is a student prototype for elder-care navigation. It is not production-re
 - Real personal or health information (names, phones, emails, medical details)
 - Conversation transcripts or intake records from live sessions
 
-Intake and transcript data at runtime belongs in local Postgres only.
+Runtime data is stored in the configured database. Keep database access private and follow the
+configured retention policy.
 
-## Local-only inference
+## Inference and external processors
 
-User conversations are processed by **Ollama running locally**. Intake data and transcripts must not be sent to hosted LLM APIs.
+The default local setup processes conversations with **Ollama running locally**. Deployment
+configurations may differ: the evaluation settings in `render.yaml` use the hosted Groq API, so
+prompt context is sent to Groq. Use synthetic data in the public demo and do not claim that all
+deployments keep prompts on local infrastructure. Keep model-provider credentials in the
+server-side secret manager, never in frontend variables.
+
+Production phone verification sends a mobile number and verification transaction to Twilio Verify.
+Transactional emails are sent through Resend when enabled. Review the relevant privacy notices and
+provider terms before enabling these integrations.
 
 ## Developer setup
 
