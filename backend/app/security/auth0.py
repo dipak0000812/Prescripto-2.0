@@ -26,6 +26,7 @@ READ_OWN_CARE_REQUESTS = "read:own_care_requests"
 WITHDRAW_OWN_CARE_REQUESTS = "withdraw:own_care_requests"
 READ_PROVIDER_REFERRALS = "read:provider_referrals"
 RESPOND_TO_PROVIDER_REFERRALS = "respond:provider_referrals"
+SUBMIT_PROVIDER_APPLICATION = "submit:provider_application"
 
 
 def get_family_request_principal(
