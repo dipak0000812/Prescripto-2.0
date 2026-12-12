@@ -710,6 +710,7 @@ function App() {
         onStaffPortal={openStaffPortal}
         onResumeSession={resumeFamilySession}
         allowProfileResume={!publicDemo}
+        showStaffPortal={auth.authenticated && !publicDemo}
       />
     );
   }

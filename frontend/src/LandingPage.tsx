@@ -15,6 +15,7 @@ type LandingPageProps = {
   onStaffPortal: () => void;
   onResumeSession: (session: ResumedSession) => void;
   allowProfileResume: boolean;
+  showStaffPortal: boolean;
 };
 
 const challenges = [
@@ -177,6 +178,7 @@ function LandingPage({
   onStaffPortal,
   onResumeSession,
   allowProfileResume,
+  showStaffPortal,
 }: LandingPageProps) {
   const [scrolled, setScrolled] = useState(false);
   const [previewTab, setPreviewTab] = useState("Intake");
@@ -312,6 +314,11 @@ function LandingPage({
             <a href="#how-it-works">How It Works</a>
             <a href="#innovation">Capabilities</a>
             <button type="button" className="nav-plain" onClick={onProviderApply}>For Providers</button>
+            {showStaffPortal ? (
+              <button type="button" className="nav-plain" onClick={onStaffPortal}>
+                Staff Operations
+              </button>
+            ) : null}
           </div>
           <button type="button" className="nav-cta" onClick={onStartCare}>
             Start Care Intake <ArrowIcon />
