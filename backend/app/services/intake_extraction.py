@@ -32,6 +32,12 @@ _CARE_RECIPIENT_ROLE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bfor my (mother|mom|father|dad|parent|husband|wife|spouse)\b", re.I), ""),
 )
 
+_LONG_URGENCY_HINT_PATTERN = re.compile(
+    r"\b(?:today|tonight|tomorrow|this\s+week|next\s+week|within\s+\S+|"
+    r"as soon as possible|asap|urgent(?:ly)?|immediately)\b",
+    re.IGNORECASE,
+)
+
 _CALLER_RELATIONSHIP_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bi[' ]?m (?:her|his) daughter\b", re.I), "daughter"),
     (re.compile(r"\bi[' ]?m (?:her|his) son\b", re.I), "son"),
@@ -187,14 +193,15 @@ def _looks_like_urgency_answer(content: str) -> bool:
     if _looks_like_zip_only_answer(content):
         return False
     cleaned = content.strip()
-    if len(cleaned) > 80:
+    has_urgency_hint = bool(_LONG_URGENCY_HINT_PATTERN.search(cleaned))
+    if len(cleaned) > 80 and not has_urgency_hint:
         return False
     lowered = cleaned.lower()
     care_like = re.search(
         r"\b(bathing|meals?|memory|medication|assisted living|memory care|help with)\b",
         lowered,
     )
-    return care_like is None
+    return care_like is None or has_urgency_hint
 
 
 def extract_with_rules(
@@ -247,6 +254,14 @@ def _normalize_urgency_text(raw: str) -> str:
 
 
 def _apply_relationship_heuristics(intake: IntakeRecord, content: str) -> None:
+    for pattern, relationship in _CALLER_RELATIONSHIP_PATTERNS:
+        if (
+            pattern.search(content)
+            and intake.caller.relationship_to_care_recipient in {None, "family member"}
+        ):
+            intake.caller.relationship_to_care_recipient = relationship
+            break
+
     for pattern, descriptor in _CARE_RECIPIENT_ROLE_PATTERNS:
         match = pattern.search(content)
         if not match:
@@ -275,10 +290,17 @@ def _apply_relationship_heuristics(intake: IntakeRecord, content: str) -> None:
             intake.caller.relationship_to_care_recipient = "family member"
         break
 
-    for pattern, relationship in _CALLER_RELATIONSHIP_PATTERNS:
-        if pattern.search(content) and not intake.caller.relationship_to_care_recipient:
-            intake.caller.relationship_to_care_recipient = relationship
-            break
+
+def _apply_explicit_language_preferences(intake: IntakeRecord, content: str) -> None:
+    if not re.search(r"\b(?:language|speak|speaking|prefer(?:red)?)\b", content, re.I):
+        return
+    known_languages = ("Marathi", "Hindi", "English")
+    for language in known_languages:
+        if re.search(rf"\b{language}\b", content, re.I) and not any(
+            language.casefold() == existing.casefold()
+            for existing in intake.preferences.language_preferences
+        ):
+            intake.preferences.language_preferences.append(language)
 
 
 def _apply_budget_from_content(
@@ -324,6 +346,8 @@ def _apply_structured_care_from_text(
         intake.care_needs.memory_concerns = True
     if re.search(r"\bmobility\b|\bgetting around\b|\bwalk(?:ing)?\b|\bmove around\b", lowered):
         intake.care_needs.activities_of_daily_living.mobility = True
+    if re.search(r"\bovernight\b|\b24\s*/\s*7\b|\b24x7\b", lowered):
+        intake.care_needs.overnight_support_needed = True
     if re.search(r"\bmeals?\b|\bcooking\b|\bfood prep\b", lowered):
         intake.care_needs.instrumental_needs.meal_preparation = True
     if re.search(r"\bcleanup\b|\bcleaning\b|\bhousekeeping\b|\bday-to-day\b", lowered):
@@ -531,6 +555,7 @@ def _apply_state_owned_extraction(
             intake.consent.consent_to_share_with_matched_providers = True
 
     _apply_voluntary_early_facts(intake, content, state)
+    _apply_explicit_language_preferences(intake, content)
     _apply_short_age_answer(intake, content, state)
 
     if state == ConversationState.IDENTIFY_CARE_RECIPIENT:

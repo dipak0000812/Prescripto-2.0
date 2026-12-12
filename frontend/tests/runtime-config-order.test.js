@@ -63,3 +63,19 @@ test("runtime Auth0 configuration is available before AuthProvider initializes",
     },
   );
 });
+
+test("unconfigured Auth0 never supplies a local authenticated identity", async () => {
+  const authContext = await readFile(
+    new URL("src/authContext.ts", frontendDirectory),
+    "utf8",
+  );
+  const authSource = await readFile(
+    new URL("src/auth.tsx", frontendDirectory),
+    "utf8",
+  );
+
+  assert.match(authContext, /authenticated:\s*false/);
+  assert.match(authContext, /userName:\s*null/);
+  assert.doesNotMatch(authContext, /import\.meta\.env\.DEV|Local development/);
+  assert.match(authSource, /value=\{unconfiguredAuthSession\}/);
+});

@@ -1,5 +1,6 @@
-from pydantic import BaseModel, Field
 from typing import Literal
+
+from pydantic import BaseModel, Field
 
 from app.models.intake import IntakeRecord
 
@@ -37,13 +38,24 @@ class ConfirmReferralRequest(BaseModel):
 class ReferralStatusUpdateRequest(BaseModel):
     status: Literal[
         "contacted_provider",
-        "submitted_to_provider",
-        "provider_accepted",
-        "provider_declined",
         "completed",
         "cancelled",
     ]
     notes: str = Field(min_length=10, max_length=2000)
+
+
+class ReferralProviderAssignmentRequest(BaseModel):
+    provider_id: str = Field(min_length=1, max_length=64)
+    notes: str = Field(min_length=10, max_length=2000)
+
+
+class ReferralActionNoteRequest(BaseModel):
+    notes: str = Field(min_length=10, max_length=2000)
+
+
+class ProviderReferralResponseRequest(BaseModel):
+    status: Literal["provider_accepted", "provider_declined"]
+    response: str = Field(min_length=1, max_length=1000)
 
 
 class SessionDetailResponse(BaseModel):

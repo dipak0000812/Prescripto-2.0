@@ -57,16 +57,22 @@ family matches.
    medical authority, or legal capacity.
 4. The referral enters the restricted staff queue as
    `pending_operator_review`. No provider is contacted automatically.
-5. A staff member contacts the provider and records each status transition.
-   `submitted_to_provider` means the staff member has actually handed off the
-   consented summary; it is not an email, API, or appointment confirmation.
+5. An authorized reviewer assigns an approved, active provider and sends the
+   referral. `submitted_to_provider` means the consented summary is available
+   in that provider's authenticated Zenkai inbox. It does not send an email,
+   place a call, or confirm an appointment. The provider refreshes the inbox
+   and can accept or decline with a response note.
 
 Every submitted referral includes an audit event. Staff can move referrals
-through `contacted_provider`, `submitted_to_provider`, `provider_accepted`,
-`provider_declined`, `completed`, or `cancelled`, subject to server-enforced
-transitions. No provider-side login or automated institution integration is
-implemented in this pilot.
+through `contacted_provider`, `provider_assigned`, `submitted_to_provider`,
+`provider_accepted`, `provider_declined`, `completed`, or `cancelled`, subject
+to server-enforced transitions. Provider inbox access and responses require
+Auth0 permissions and an active verified provider profile linked to that
+provider's Auth0 subject. The inbox uses manual refresh; there is no provider
+email, push, or external institution integration.
 
-The local development flow may record `mock_complete` for demo purposes. It
-does not contact an institution. Production startup requires Auth0, PostgreSQL,
-local Ollama, Alembic, and Twilio Verify configuration.
+The public demo flow records `mock_complete` for demo purposes and never
+contacts real staff or providers. The staff/provider workflow cannot be
+demonstrated locally without the required Auth0 tenant and separately assigned
+test accounts. Production startup requires Auth0, PostgreSQL, local Ollama,
+Alembic, and Twilio Verify configuration.

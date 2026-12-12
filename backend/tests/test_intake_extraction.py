@@ -60,6 +60,23 @@ def test_extract_with_rules_captures_caller_identity() -> None:
     assert intake.caller.phone == "98765 43210"
 
 
+def test_explicit_caller_relationship_refines_generic_family_member() -> None:
+    intake = IntakeRecord()
+    extract_with_rules(
+        intake,
+        "My father needs home care.",
+        ConversationState.ASSESS_CARE_NEEDS,
+    )
+    assert intake.caller.relationship_to_care_recipient == "family member"
+
+    extract_with_rules(
+        intake,
+        "I'm his daughter and primary decision-maker.",
+        ConversationState.COLLECT_CALLER_CONTACT,
+    )
+    assert intake.caller.relationship_to_care_recipient == "daughter"
+
+
 def test_extract_with_rules_captures_demo_intake() -> None:
     intake = IntakeRecord()
     demo_message = (

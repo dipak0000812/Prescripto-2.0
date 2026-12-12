@@ -96,6 +96,18 @@ def test_timing_normalization_keeps_single_clean_phrase() -> None:
     assert intake.timing.urgency == "By the end of the month"
 
 
+def test_long_natural_urgency_statement_is_not_ignored() -> None:
+    intake = IntakeRecord()
+    message = (
+        "We need care to start this week. He is stable now and this is not an active emergency."
+    )
+    assert len(message) > 80
+
+    extract_with_rules(intake, message, ConversationState.ASSESS_URGENCY_AND_SAFETY)
+
+    assert intake.timing.urgency == "We need care to start this week"
+
+
 def test_acceptance_style_summary_is_readable_and_deterministic() -> None:
     intake = IntakeRecord.model_validate(
         {

@@ -192,6 +192,7 @@ class ReferralRecordORM(Base):
         ForeignKey("sessions.id", ondelete="CASCADE"), unique=True, index=True
     )
     provider_id: Mapped[str] = mapped_column(String(64))
+    family_auth0_subject: Mapped[str | None] = mapped_column(String(255), index=True)
     status: Mapped[str] = mapped_column(String(32), default="pending")
     validation_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
     contact_verified_at: Mapped[datetime | None] = mapped_column(

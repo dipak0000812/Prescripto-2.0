@@ -1,0 +1,215 @@
+from datetime import UTC, datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from app.api.schemas import ProviderReferralResponseRequest
+from app.db.database import get_db_session
+from app.db.tables import (
+    ProviderApplicationRecordORM,
+    ProviderRecordORM,
+    ReferralEventRecordORM,
+    ReferralRecordORM,
+    SessionRecord,
+)
+from app.models.intake import IntakeRecord
+from app.security.auth0 import (
+    READ_PROVIDER_REFERRALS,
+    RESPOND_TO_PROVIDER_REFERRALS,
+    AuthPrincipal,
+    require_permission,
+)
+
+router = APIRouter(prefix="/provider/referrals", tags=["provider referrals"])
+DbSession = Annotated[Session, Depends(get_db_session)]
+
+
+class ProviderReferralItem(BaseModel):
+    referral_id: str
+    status: str
+    submitted_at: str
+    updated_at: str
+    family: dict
+    care_summary: dict
+    response: str | None = None
+
+
+def _owned_verified_provider_ids(db: Session, provider: AuthPrincipal) -> set[str]:
+    applications = (
+        db.query(ProviderApplicationRecordORM)
+        .filter_by(auth0_subject=provider.subject, status="approved")
+        .all()
+    )
+    provider_ids = {
+        application.provider_id
+        for application in applications
+        if application.provider_id is not None
+    }
+    if not provider_ids:
+        raise HTTPException(
+            status_code=403,
+            detail="An approved provider profile is required",
+        )
+    profiles = (
+        db.query(ProviderRecordORM)
+        .filter(
+            ProviderRecordORM.id.in_(provider_ids),
+            ProviderRecordORM.verification_status == "verified",
+            ProviderRecordORM.is_active.is_(True),
+        )
+        .all()
+    )
+    verified_ids = {profile.id for profile in profiles}
+    if not verified_ids:
+        raise HTTPException(
+            status_code=403,
+            detail="No active, verified provider profile is linked to this account",
+        )
+    return verified_ids
+
+
+def _provider_referral_item(
+    db: Session,
+    referral: ReferralRecordORM,
+) -> ProviderReferralItem:
+    session = db.get(SessionRecord, referral.session_id)
+    if session is None or session.intake is None:
+        raise HTTPException(status_code=409, detail="Referral details are no longer available")
+    intake = IntakeRecord.model_validate(session.intake.structured_json)
+    response_event = (
+        db.query(ReferralEventRecordORM)
+        .filter_by(referral_id=referral.id, event="provider_responded")
+        .order_by(ReferralEventRecordORM.created_at.desc())
+        .first()
+    )
+    return ProviderReferralItem(
+        referral_id=referral.id,
+        status=referral.status,
+        submitted_at=referral.created_at.isoformat(),
+        updated_at=referral.updated_at.isoformat(),
+        family={
+            "name": intake.caller.name,
+            "phone": intake.caller.phone,
+            "relationship": intake.caller.relationship_to_care_recipient,
+        },
+        care_summary={
+            "recipient_age": intake.care_recipient.age,
+            "city": (
+                intake.location_preferences.preferred_city
+                or intake.care_recipient.current_location.city
+            ),
+            "postal_code": intake.preferred_postal_code(),
+            "care_types": intake.care_needs.requested_care_types,
+            "conditions": intake.care_needs.conditions_relevant_to_care,
+            "urgency": intake.timing.urgency,
+            "monthly_budget_max": intake.financial.monthly_budget_max,
+            "languages": intake.preferences.language_preferences,
+        },
+        response=response_event.notes if response_event is not None else None,
+    )
+
+
+def _get_owned_referral(
+    db: Session,
+    referral_id: str,
+    provider_ids: set[str],
+) -> ReferralRecordORM:
+    referral = db.get(ReferralRecordORM, referral_id)
+    if (
+        referral is None
+        or referral.provider_id not in provider_ids
+        or referral.contact_verified_at is None
+        or referral.share_consent_at is None
+        or referral.status
+        not in {
+            "submitted_to_provider",
+            "provider_accepted",
+            "provider_declined",
+            "completed",
+        }
+    ):
+        raise HTTPException(status_code=404, detail="Provider referral not found")
+    return referral
+
+
+@router.get("", response_model=list[ProviderReferralItem])
+def list_provider_referrals(
+    db: DbSession,
+    provider: Annotated[
+        AuthPrincipal,
+        Depends(require_permission(READ_PROVIDER_REFERRALS)),
+    ],
+) -> list[ProviderReferralItem]:
+    provider_ids = _owned_verified_provider_ids(db, provider)
+    referrals = (
+        db.query(ReferralRecordORM)
+        .filter(
+            ReferralRecordORM.provider_id.in_(provider_ids),
+            ReferralRecordORM.contact_verified_at.is_not(None),
+            ReferralRecordORM.share_consent_at.is_not(None),
+            ReferralRecordORM.status.in_(
+                [
+                    "submitted_to_provider",
+                    "provider_accepted",
+                    "provider_declined",
+                    "completed",
+                ]
+            ),
+        )
+        .order_by(ReferralRecordORM.created_at.desc())
+        .all()
+    )
+    return [_provider_referral_item(db, referral) for referral in referrals]
+
+
+@router.post("/{referral_id}/respond", response_model=ProviderReferralItem)
+def respond_to_provider_referral(
+    referral_id: str,
+    payload: ProviderReferralResponseRequest,
+    db: DbSession,
+    provider: Annotated[
+        AuthPrincipal,
+        Depends(require_permission(RESPOND_TO_PROVIDER_REFERRALS)),
+    ],
+) -> ProviderReferralItem:
+    provider_ids = _owned_verified_provider_ids(db, provider)
+    referral = _get_owned_referral(db, referral_id, provider_ids)
+    if referral.status != "submitted_to_provider":
+        raise HTTPException(
+            status_code=409,
+            detail="This referral has already received a provider response",
+        )
+
+    prior_status = referral.status
+    referral.status = payload.status
+    referral.updated_at = datetime.now(UTC)
+    db.add(
+        ReferralEventRecordORM(
+            referral_id=referral.id,
+            event="provider_responded",
+            from_status=prior_status,
+            to_status=payload.status,
+            actor_type="provider",
+            actor_id=provider.subject,
+            notes=payload.response.strip(),
+            metadata_json={},
+        )
+    )
+    db.flush()
+    return _provider_referral_item(db, referral)
+
+
+@router.get("/{referral_id}", response_model=ProviderReferralItem)
+def read_provider_referral(
+    referral_id: str,
+    db: DbSession,
+    provider: Annotated[
+        AuthPrincipal,
+        Depends(require_permission(READ_PROVIDER_REFERRALS)),
+    ],
+) -> ProviderReferralItem:
+    provider_ids = _owned_verified_provider_ids(db, provider)
+    referral = _get_owned_referral(db, referral_id, provider_ids)
+    return _provider_referral_item(db, referral)

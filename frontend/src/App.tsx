@@ -6,14 +6,22 @@ import {
   confirmReferral,
   createSession,
   fetchDemoScript,
+  getFamilyCareRequests,
   getSession,
   intakeFieldLabel,
   saveFamilyProfile,
   selectProvider,
   startContactVerification,
   sendMessageStream,
+  withdrawFamilyCareRequest,
 } from "./api";
-import type { MatchResult, ResumedSession, SessionDetail, SessionMessage } from "./api";
+import type {
+  FamilyCareRequestItem,
+  MatchResult,
+  ResumedSession,
+  SessionDetail,
+  SessionMessage,
+} from "./api";
 import {
   enqueueSpeech,
   isSpeechSupported,
@@ -27,6 +35,7 @@ import { contactPhoneConfigured, contactPhoneDisplay, contactPhoneTelUri } from 
 import { isPublicDemoMode } from "./demoMode";
 import LandingPage from "./LandingPage";
 import { ProviderOnboardingPage, StaffPortalPage } from "./PortalPages";
+import { useAuthSession } from "./authContext";
 import "./App.css";
 
 const REQUIRED_INTAKE_FIELDS = [
@@ -44,6 +53,7 @@ const REQUIRED_INTAKE_FIELDS = [
 const ALL_REQUIRED_FIELDS = [...REQUIRED_INTAKE_FIELDS];
 
 function App() {
+  const auth = useAuthSession();
   const [showLanding, setShowLanding] = useState(true);
   const [portalPage, setPortalPage] = useState<"provider" | "staff" | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -59,6 +69,10 @@ function App() {
   const [micEnabled, setMicEnabled] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [referralStatus, setReferralStatus] = useState<string | null>(null);
+  const [referralReferenceId, setReferralReferenceId] = useState<string | null>(null);
+  const [familyRequests, setFamilyRequests] = useState<FamilyCareRequestItem[]>([]);
+  const [familyRequestsLoading, setFamilyRequestsLoading] = useState(false);
+  const [familyRequestsError, setFamilyRequestsError] = useState<string | null>(null);
   const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null);
   const [contactVerified, setContactVerified] = useState(false);
   const [verificationSent, setVerificationSent] = useState(false);
@@ -75,6 +89,8 @@ function App() {
   const speechSupported = useMemo(() => isSpeechSupported(), []);
   const micSupported = useMemo(() => isMicSupported(), []);
   const publicDemo = useMemo(() => isPublicDemoMode(), []);
+  const simulatedReferral = publicDemo || referralStatus === "mock_complete";
+  const requireFamilyAuth = import.meta.env.PROD && !publicDemo;
   const requirePhoneVerification = import.meta.env.PROD && !publicDemo;
 
   useEffect(() => {
@@ -92,6 +108,38 @@ function App() {
       void bootstrapSession();
     }
   }, [showLanding, sessionId]);
+
+  useEffect(() => {
+    if (!auth.authenticated || publicDemo) {
+      setFamilyRequests([]);
+      setFamilyRequestsError(null);
+      return;
+    }
+    let active = true;
+    setFamilyRequestsLoading(true);
+    setFamilyRequestsError(null);
+    void getFamilyCareRequests(auth.getAccessToken)
+      .then((requests) => {
+        if (active) {
+          setFamilyRequests(requests);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setFamilyRequestsError(
+            cause instanceof Error ? cause.message : "Unable to load your care requests",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setFamilyRequestsLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [auth.authenticated, auth.getAccessToken, publicDemo, referralReferenceId, referralStatus]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -125,6 +173,7 @@ function App() {
         : detail.missing_fields,
     );
     setReferralStatus(detail.referral?.status ?? null);
+    setReferralReferenceId(detail.referral?.reference_id ?? null);
     setSelectedProviderId(detail.referral?.provider_id ?? null);
     setContactVerified(detail.contact_verified);
   }
@@ -328,6 +377,7 @@ function App() {
     setMatches([]);
     setCareRecommendation(undefined);
     setReferralStatus(null);
+    setReferralReferenceId(null);
     setSelectedProviderId(null);
     setContactVerified(false);
     setVerificationSent(false);
@@ -424,6 +474,14 @@ function App() {
     if (!sessionId || !selectedProviderId || !shareConsent) {
       return;
     }
+    if (requireFamilyAuth && !auth.authenticated) {
+      setError(
+        auth.configured
+          ? "Sign in before submitting a care request."
+          : "Auth0 is not configured, so a care request cannot be submitted.",
+      );
+      return;
+    }
     if (requirePhoneVerification && !contactVerified) {
       setError("Verify your contact number before submitting the referral.");
       return;
@@ -431,13 +489,86 @@ function App() {
     setLoading(true);
     setError(null);
     try {
-      const status = await confirmReferral(sessionId, true);
-      setReferralStatus(status);
+      const referral = await confirmReferral(
+        sessionId,
+        true,
+        requireFamilyAuth ? auth.getAccessToken : undefined,
+      );
+      setReferralStatus(referral.status);
+      setReferralReferenceId(referral.reference_id);
       await refreshSession(sessionId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to submit referral");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleFamilySignIn() {
+    setError(null);
+    try {
+      await auth.loginWithPopup();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to sign in");
+    }
+  }
+
+  async function handleRefreshReferralStatus() {
+    if (!sessionId) {
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const detail = await getSession(sessionId);
+      setReferralStatus(detail.referral?.status ?? null);
+      setReferralReferenceId(detail.referral?.reference_id ?? null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to refresh referral status");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleRefreshFamilyRequests() {
+    setFamilyRequestsLoading(true);
+    setFamilyRequestsError(null);
+    try {
+      setFamilyRequests(await getFamilyCareRequests(auth.getAccessToken));
+    } catch (err) {
+      setFamilyRequestsError(
+        err instanceof Error ? err.message : "Unable to refresh your care requests",
+      );
+    } finally {
+      setFamilyRequestsLoading(false);
+    }
+  }
+
+  async function handleWithdrawFamilyRequest(request: FamilyCareRequestItem) {
+    if (!window.confirm(`Withdraw request ${request.reference_id}?`)) {
+      return;
+    }
+    setFamilyRequestsLoading(true);
+    setFamilyRequestsError(null);
+    try {
+      const updated = await withdrawFamilyCareRequest(
+        request.reference_id,
+        auth.getAccessToken,
+      );
+      setFamilyRequests((current) =>
+        current.map((item) =>
+          item.reference_id === updated.reference_id ? updated : item,
+        ),
+      );
+      if (request.reference_id === referralReferenceId) {
+        setReferralStatus(updated.status);
+      }
+    } catch (err) {
+      setFamilyRequestsError(
+        err instanceof Error ? err.message : "Unable to withdraw this care request",
+      );
+    } finally {
+      setFamilyRequestsLoading(false);
     }
   }
 
@@ -527,6 +658,7 @@ function App() {
     setCompletionPercent(0);
     setMissingFields(ALL_REQUIRED_FIELDS);
     setReferralStatus(null);
+    setReferralReferenceId(null);
     setSelectedProviderId(null);
     setContactVerified(false);
     setVerificationSent(false);
@@ -820,6 +952,17 @@ function App() {
             </section>
           ) : null}
 
+          {careRecommendation && matches.length === 0 ? (
+            <section className="info-card">
+              <h2>Provider matches</h2>
+              <p>
+                No current provider listings matched these details. You can review your care
+                preferences or try again with a different location or budget. This does not mean
+                that care is unavailable.
+              </p>
+            </section>
+          ) : null}
+
           {matches.length > 0 && !publicDemo ? (
             <section className="info-card saved-profile-card">
               <h2>Save your care profile?</h2>
@@ -899,8 +1042,9 @@ function App() {
               <p className="portal-kicker">YOUR CHOICE · YOUR CONSENT</p>
               <h2>Request a staff-assisted referral</h2>
               <p>
-                Zenkai will review your request and contact the provider. Your care summary and contact
-                details are not shared until you confirm below.
+                {publicDemo
+                  ? "Demo only: recording this choice does not contact real staff or a provider."
+                  : "The Zenkai care team will review your request first. No provider is contacted automatically; your care summary and contact details are shared only after you confirm below."}
               </p>
               {!contactVerified && (requirePhoneVerification || saveProfileForFuture) ? (
                 <div className="contact-verification">
@@ -934,6 +1078,27 @@ function App() {
                 </div>
               ) : null}
               {contactVerified ? <p className="verified-hint">✓ Contact number verified</p> : null}
+              {requireFamilyAuth && !auth.authenticated ? (
+                <div className="contact-verification">
+                  <h3>Sign in to submit this request</h3>
+                  <p>
+                    Your request will be associated with your Zenkai account so you can access or
+                    withdraw it later. Your existing guest session will not be linked until you
+                    submit this consented request.
+                  </p>
+                  {auth.configured ? (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void handleFamilySignIn()}
+                    >
+                      Sign in securely
+                    </button>
+                  ) : (
+                    <p>Auth0 is not configured. You can continue exploring, but cannot submit a request.</p>
+                  )}
+                </div>
+              ) : null}
               {!requirePhoneVerification && !publicDemo ? (
                 <p className="local-verification-note">
                   Local development only: phone verification is enforced in production.
@@ -957,6 +1122,7 @@ function App() {
                   || !shareConsent
                   || (requirePhoneVerification && !contactVerified)
                   || (saveProfileForFuture && !contactVerified)
+                  || (requireFamilyAuth && !auth.authenticated)
                 }
                 onClick={() => void handleConfirmReferral()}
               >
@@ -967,11 +1133,17 @@ function App() {
 
           {referralStatus && referralStatus !== "awaiting_confirmation" ? (
             <section className="info-card success">
-              <h2>{publicDemo ? "Simulated referral" : "Referral request received"}</h2>
-              {publicDemo ? (
+              <h2>{simulatedReferral ? "Simulated referral" : "Referral request received"}</h2>
+              {referralReferenceId ? (
                 <p>
-                  Demo complete ({referralStatus.replaceAll("_", " ")}). No real referral or
-                  notification was sent.
+                  <strong>{simulatedReferral ? "Simulation reference" : "Request reference"}:</strong>{" "}
+                  {referralReferenceId}
+                </p>
+              ) : null}
+              {simulatedReferral ? (
+                <p>
+                  Simulated result ({referralStatus.replaceAll("_", " ")}). No real provider
+                  referral or notification was sent.
                 </p>
               ) : (
                 <p>
@@ -980,6 +1152,53 @@ function App() {
                     : `Current status: ${referralStatus.replaceAll("_", " ")}.`}
                 </p>
               )}
+              {!publicDemo
+                && !["completed", "provider_declined", "cancelled"].includes(referralStatus) ? (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void handleRefreshReferralStatus()}
+                  >
+                    Refresh referral status
+                  </button>
+                ) : null}
+            </section>
+          ) : null}
+          {auth.authenticated && !publicDemo ? (
+            <section className="info-card">
+              <div className="portal-card-heading">
+                <h2>My care requests</h2>
+                <button
+                  type="button"
+                  disabled={familyRequestsLoading}
+                  onClick={() => void handleRefreshFamilyRequests()}
+                >
+                  Refresh
+                </button>
+              </div>
+              {familyRequestsLoading && familyRequests.length === 0 ? (
+                <p role="status">Loading your requests…</p>
+              ) : null}
+              {familyRequests.length === 0 && !familyRequestsLoading ? (
+                <p>No account-owned care requests yet.</p>
+              ) : null}
+              {familyRequests.map((request) => (
+                <article className="review-card family-request-row" key={request.reference_id}>
+                  <p><strong>Reference:</strong> {request.reference_id}</p>
+                  <p><strong>Provider:</strong> {request.provider_name || "Unavailable"}</p>
+                  <p><strong>Status:</strong> {request.status.replaceAll("_", " ")}</p>
+                  {["pending_operator_review", "contacted_provider", "provider_assigned"].includes(request.status) ? (
+                    <button
+                      type="button"
+                      disabled={familyRequestsLoading}
+                      onClick={() => void handleWithdrawFamilyRequest(request)}
+                    >
+                      Withdraw request
+                    </button>
+                  ) : null}
+                </article>
+              ))}
+              {familyRequestsError ? <p role="alert">{familyRequestsError}</p> : null}
             </section>
           ) : null}
         </aside>

@@ -10,13 +10,16 @@
 
 Zenkai is a student prototype for helping families organize elder-care needs through a guided
 text or browser-voice conversation. It collects structured intake details, suggests a care
-category, ranks matching sample providers, and records a **simulated referral**. The conversation
-is guided by an application-owned state machine; the language model assists with extraction and
-responses, with rule-based fallbacks.
+category, ranks matching providers, and supports a consented, staff-reviewed in-app referral
+workflow when Auth0 and approved provider accounts are configured. The public demo records only a
+**simulated referral**. The conversation is guided by an application-owned state machine; the
+language model assists with extraction and responses, with rule-based fallbacks.
 
 **This is not a medical service, emergency service, verified provider directory, or production
-referral network.** Provider entries are fictional sample data, and no referral is sent to a real
-provider. Project provenance and licensing status are described in [ATTRIBUTION.md](ATTRIBUTION.md).
+referral network.** Public-demo provider entries are fictional sample data. In configured
+non-demo mode, an authorized reviewer can place a consented request in an approved provider's
+authenticated Zenkai inbox; this does not send an email, make a call, or book care. Project
+provenance and licensing status are described in [ATTRIBUTION.md](ATTRIBUTION.md).
 
 ---
 
@@ -66,8 +69,11 @@ The application separates conversation flow from language generation:
 3. **Care recommendation and matching** — application logic suggests a care category and ranks
    the seeded sample providers using care fit, budget, location, availability, preferences,
    quality, and referral eligibility.
-4. **Referral simulation** — selecting a provider and confirming creates a database record with a
-   mock completion status. It does not contact or transmit information to a real provider.
+4. **Referral workflow** — public demo confirmation creates a mock completion record. In
+   configured non-demo mode, a consented request enters reviewer triage; an authorized reviewer
+   assigns an approved provider and sends the summary to that provider's authenticated Zenkai
+   inbox. This in-app handoff does not send email or make a call, and the provider must refresh
+   their inbox to see updates.
 
 The default local Docker setup uses Ollama with `llama3.2:3b`. Groq is also configurable for
 deployments. Using a hosted model means the relevant prompt context is sent to that provider; see
@@ -85,8 +91,9 @@ deployments. Using a hosted model means the relevant prompt context is sent to t
 | Indian sample provider catalog | 27 fictional records; not independently verified |
 | Browser speech input | Uses the Web Speech API when available; recognition is configured for English (`en-US`) |
 | Voice telephony | Optional integration; disabled by default and not localized for Indian telephony |
+| Auth0-protected reviewer assignment and provider referral inbox | Implemented; requires tenant configuration, the required permission claims, and an approved verified provider account |
 | Render, Vercel, Neon, and Groq deployment files | Configuration is present; deployment requires external accounts, secrets, and environment setup |
-| Real provider verification, clinical validation, and live referrals | Not implemented |
+| Independent provider credential checks, clinical validation, and outbound email/phone provider contact | Not provided by the application; reviewers must verify credentials and no external contact is sent |
 
 ## System Architecture
 
@@ -189,7 +196,7 @@ must not be treated as real-world information.
 | Structured fields, completion tracking, and missing-field checks | Verified provider listings or independently checked credentials |
 | PIN-code, budget, care-type, and provider-language matching inputs | Guaranteed distance, live availability, or real prices |
 | Rule-based safety indicators and emergency wording | Emergency monitoring, dispatch, or clinical escalation service |
-| Select-provider flow and persisted simulated referral | Sending referrals or personal information to real providers |
+| Public demo select-provider simulation; configured non-demo staff review and in-app provider handoff | Email, SMS, telephone contact, or appointment booking with providers |
 | English browser speech where the browser supports the Web Speech API | A multilingual voice assistant or guaranteed on-device speech recognition |
 | Local Ollama mode and configurable Groq integration | A claim that hosted-model mode keeps prompts on the local machine |
 
@@ -237,12 +244,12 @@ uses PIN code `411038` and a stated monthly budget of ₹35,000. The script is i
 
 ## Current Verification
 
-The backend suite was verified with **205 passing tests** while excluding
-`tests/test_telephony_pipeline.py`, which needs the optional telephony dependencies. The frontend
-`npm run lint` and `npm run build` checks also passed; Vite reports an advisory that the main
-JavaScript bundle is just over 500 kB. These checks do not verify live Twilio or Resend delivery.
-This is project-test evidence, not clinical validation, an independent security audit, or proof
-that a cloud deployment is operational.
+The backend suite was verified with **207 passing tests** while excluding
+`tests/test_telephony_pipeline.py`, which needs the optional telephony dependencies. The frontend's
+**7 tests**, `npm run lint`, and `npm run build` checks also passed; Vite reports an advisory that
+the main JavaScript bundle is just over 500 kB. These checks do not verify live Twilio or Resend
+delivery. This is project-test evidence, not clinical validation, an independent security audit,
+or proof that a cloud deployment is operational.
 
 ## Local Setup
 

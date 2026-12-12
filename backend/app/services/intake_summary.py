@@ -134,6 +134,8 @@ def _structured_care_summary_labels(intake: IntakeRecord) -> list[str]:
         labels.append("meals")
     if intake.care_needs.memory_concerns is True:
         labels.append("memory support")
+    if intake.care_needs.overnight_support_needed is True:
+        labels.append("overnight support")
     if intake.care_needs.requested_care_types:
         for value in intake.care_needs.requested_care_types:
             phrase = value.replace("_", " ")

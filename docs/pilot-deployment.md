@@ -25,6 +25,12 @@ processes demo conversation text; the configured data must remain synthetic.
    HTTPS origin. Enable API RBAC/permission claims. A staff account must have
    both `manage:providers` and `manage:referrals` to run the full demo; the
    provider applicant needs `submit:provider_application`.
+   In public demo mode, family intake and confirmation remain guest-accessible
+   and simulated; they do not create an account-owned care request. Outside
+   production demo mode, family confirmation remains simulated locally.
+   Production non-demo family accounts need `create:care_requests` to submit
+   and `read:own_care_requests` / `withdraw:own_care_requests` for the request
+   API.
 4. Set the following Render variables. `DATABASE_URL` is the Neon connection
    string; keep it secret and use its SSL-enabled URL.
 

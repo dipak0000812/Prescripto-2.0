@@ -7,6 +7,7 @@ from sqlalchemy.pool import StaticPool
 from app.config import clear_settings_cache
 from app.db.database import Base, get_db_session
 from app.main import app
+from app.security.auth0 import AuthPrincipal, get_current_principal
 
 
 @pytest.fixture()
@@ -35,6 +36,10 @@ def client(monkeypatch: pytest.MonkeyPatch):
             session.close()
 
     app.dependency_overrides[get_db_session] = override_get_db
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="operator-test",
+        permissions=frozenset({"read:operator"}),
+    )
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
@@ -65,8 +70,14 @@ def test_operator_endpoint_fails_closed_in_production_without_auth0(
 ) -> None:
     monkeypatch.setenv("APP_ENV", "production")
     clear_settings_cache()
+    app.dependency_overrides.pop(get_current_principal)
 
-    response = client.get("/operator/sessions/not-a-real-session")
+    unauthenticated = client.get("/operator/sessions/not-a-real-session")
+    assert unauthenticated.status_code == 401
 
-    assert response.status_code == 503
-    assert response.json()["detail"] == "Staff authentication is not configured"
+    unconfigured = client.get(
+        "/operator/sessions/not-a-real-session",
+        headers={"Authorization": "Bearer test-token"},
+    )
+    assert unconfigured.status_code == 503
+    assert unconfigured.json()["detail"] == "Auth0 authentication is not configured"

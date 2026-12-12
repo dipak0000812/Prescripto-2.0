@@ -49,6 +49,7 @@ export type SessionDetail = {
     rationale: string;
   };
   referral?: {
+    reference_id: string;
     provider_id: string;
     status: string;
   };
@@ -161,6 +162,47 @@ export type ReferralQueueItem = {
     languages: string[];
     human_followup_required: boolean;
   };
+};
+
+export type ReferralProviderOption = {
+  id: string;
+  name: string;
+  provider_type: string;
+  city: string;
+  state: string;
+  postal_code: string;
+  monthly_min: number;
+  monthly_max: number;
+  availability: string;
+  languages: string[];
+};
+
+export type ProviderReferralItem = {
+  referral_id: string;
+  status: string;
+  submitted_at: string;
+  updated_at: string;
+  family: { name: string | null; phone: string | null; relationship: string | null };
+  care_summary: {
+    recipient_age: number | null;
+    city: string | null;
+    postal_code: string | null;
+    care_types: string[];
+    conditions: string[];
+    urgency: string | null;
+    monthly_budget_max: number | null;
+    languages: string[];
+  };
+  response: string | null;
+};
+
+export type FamilyCareRequestItem = {
+  reference_id: string;
+  provider_id: string;
+  provider_name: string | null;
+  status: string;
+  submitted_at: string;
+  updated_at: string;
 };
 
 export type SavedFamilyProfileSummary = {
@@ -339,6 +381,31 @@ export async function getSession(sessionId: string): Promise<SessionDetail> {
   return response.json();
 }
 
+export async function getFamilyCareRequests(
+  getAccessToken?: GetAccessToken,
+): Promise<FamilyCareRequestItem[]> {
+  const response = await authorizedFetch("/family/requests", getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load your care requests"));
+  }
+  return response.json();
+}
+
+export async function withdrawFamilyCareRequest(
+  referenceId: string,
+  getAccessToken?: GetAccessToken,
+): Promise<FamilyCareRequestItem> {
+  const response = await authorizedFetch(
+    `/family/requests/${referenceId}/withdraw`,
+    getAccessToken,
+    { method: "POST" },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to withdraw this care request"));
+  }
+  return response.json();
+}
+
 export async function getOperatorSession(sessionId: string): Promise<OperatorSession> {
   const response = await fetch(`${API_BASE}/operator/sessions/${sessionId}`);
   if (!response.ok) {
@@ -379,18 +446,25 @@ export async function selectProvider(sessionId: string, providerId: string): Pro
   }
 }
 
-export async function confirmReferral(sessionId: string, shareConsent: boolean): Promise<string> {
-  const response = await fetch(`${API_BASE}/sessions/${sessionId}/confirm-referral`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ share_consent: shareConsent }),
-  });
+export async function confirmReferral(
+  sessionId: string,
+  shareConsent: boolean,
+  getAccessToken?: GetAccessToken,
+): Promise<{ status: string; reference_id: string }> {
+  const response = await authorizedFetch(
+    `/sessions/${sessionId}/confirm-referral`,
+    getAccessToken,
+    {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ share_consent: shareConsent }),
+    },
+  );
   if (!response.ok) {
     throw new Error(await apiErrorMessage(response, "Failed to confirm referral"));
   }
-  const result = (await response.json()) as { status: string };
-  return result.status;
+  return response.json();
 }
 
 export async function startContactVerification(sessionId: string): Promise<{
@@ -609,6 +683,49 @@ export async function getAdminReferrals(
   return response.json();
 }
 
+export async function getAssignableReferralProviders(
+  getAccessToken?: GetAccessToken,
+): Promise<ReferralProviderOption[]> {
+  const response = await authorizedFetch("/admin/referrals/providers", getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load approved providers"));
+  }
+  return response.json();
+}
+
+export async function assignAdminReferral(
+  id: string,
+  provider_id: string,
+  notes: string,
+  getAccessToken?: GetAccessToken,
+): Promise<ReferralQueueItem> {
+  const response = await authorizedFetch(`/admin/referrals/${id}/assign`, getAccessToken, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider_id, notes }),
+  });
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to assign provider"));
+  }
+  return response.json();
+}
+
+export async function sendAdminReferral(
+  id: string,
+  notes: string,
+  getAccessToken?: GetAccessToken,
+): Promise<ReferralQueueItem> {
+  const response = await authorizedFetch(`/admin/referrals/${id}/send`, getAccessToken, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ notes }),
+  });
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to send referral to provider inbox"));
+  }
+  return response.json();
+}
+
 export async function updateAdminReferral(
   id: string,
   status: string,
@@ -622,6 +739,33 @@ export async function updateAdminReferral(
   });
   if (!response.ok) {
     throw new Error(await apiErrorMessage(response, "Unable to update referral"));
+  }
+  return response.json();
+}
+
+export async function getProviderReferrals(
+  getAccessToken?: GetAccessToken,
+): Promise<ProviderReferralItem[]> {
+  const response = await authorizedFetch("/provider/referrals", getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load provider referrals"));
+  }
+  return response.json();
+}
+
+export async function respondToProviderReferral(
+  id: string,
+  status: "provider_accepted" | "provider_declined",
+  responseText: string,
+  getAccessToken?: GetAccessToken,
+): Promise<ProviderReferralItem> {
+  const response = await authorizedFetch(`/provider/referrals/${id}/respond`, getAccessToken, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status, response: responseText }),
+  });
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to respond to referral"));
   }
   return response.json();
 }

@@ -1,7 +1,7 @@
 import { useCallback, type ReactNode } from "react";
 import { Auth0Provider, useAuth0 } from "@auth0/auth0-react";
 
-import { AuthContext, localAuthSession } from "./authContext";
+import { AuthContext, unconfiguredAuthSession } from "./authContext";
 import { getRuntimeConfig } from "./runtimeConfig";
 
 const runtimeConfig = getRuntimeConfig();
@@ -17,6 +17,7 @@ function Auth0SessionBridge({ children }: { children: ReactNode }) {
     user,
     getAccessTokenSilently,
     loginWithRedirect,
+    loginWithPopup: auth0LoginWithPopup,
     logout: auth0Logout,
   } = useAuth0();
   const getAccessToken = useCallback(async () => {
@@ -28,6 +29,9 @@ function Auth0SessionBridge({ children }: { children: ReactNode }) {
   const login = useCallback(() => {
     void loginWithRedirect();
   }, [loginWithRedirect]);
+  const loginWithPopup = useCallback(async () => {
+    await auth0LoginWithPopup();
+  }, [auth0LoginWithPopup]);
   const logout = useCallback(() => {
     void auth0Logout({
       logoutParams: { returnTo: window.location.origin },
@@ -43,6 +47,7 @@ function Auth0SessionBridge({ children }: { children: ReactNode }) {
         userName: user?.name ?? user?.email ?? null,
         getAccessToken,
         login,
+        loginWithPopup,
         logout,
       }}
     >
@@ -55,15 +60,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   if (!auth0Configured) {
     return (
       <AuthContext.Provider
-        value={{
-          configured: false,
-          loading: false,
-          authenticated: import.meta.env.DEV,
-          userName: import.meta.env.DEV ? "Local development" : null,
-          getAccessToken: localAuthSession.getAccessToken,
-          login: localAuthSession.login,
-          logout: localAuthSession.logout,
-        }}
+        value={unconfiguredAuthSession}
       >
         {children}
       </AuthContext.Provider>

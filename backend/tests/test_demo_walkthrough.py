@@ -9,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 from app.config import clear_settings_cache
 from app.db.database import Base
 from app.demo.walkthrough import load_demo_script, run_demo_walkthrough
+from app.services.intake_summary import build_intake_confirmation_message
 
 
 @pytest.fixture()
@@ -53,8 +54,22 @@ def test_run_demo_walkthrough_reaches_provider_matches(db_session) -> None:
     }
     assert 1 <= len(result.matches) <= 3
     assert result.intake.completion_percent() == 100
+    assert result.intake.care_recipient.age == 76
+    assert result.intake.caller.relationship_to_care_recipient == "daughter"
+    assert result.intake.care_needs.overnight_support_needed is True
+    assert "overnight support" in build_intake_confirmation_message(result.intake).lower()
+    assert result.intake.location_preferences.postal_code == "411038"
+    assert result.intake.financial.monthly_budget_max == 35000
+    assert "Marathi" in result.intake.preferences.language_preferences
+    assert result.intake.consent.consent_to_store_information is True
+    assert result.intake.consent.consent_to_contact is True
+    assert result.intake.consent.consent_to_share_with_matched_providers is True
     assert result.care_recommendation is not None
-    assert result.care_recommendation["primary"]
+    assert result.care_recommendation["primary"] == "home_care"
+    assert any(match["postal_code"] == "411038" for match in result.matches)
+    assert any(
+        match["monthly_min"] <= 35000 <= match["monthly_max"] for match in result.matches
+    )
 
 
 def test_demo_script_file_matches_repo_seed() -> None:

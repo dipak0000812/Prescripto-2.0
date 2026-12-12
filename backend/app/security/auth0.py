@@ -21,6 +21,24 @@ class AuthPrincipal:
     subject: str
     permissions: frozenset[str]
 
+CREATE_CARE_REQUESTS = "create:care_requests"
+READ_OWN_CARE_REQUESTS = "read:own_care_requests"
+WITHDRAW_OWN_CARE_REQUESTS = "withdraw:own_care_requests"
+READ_PROVIDER_REFERRALS = "read:provider_referrals"
+RESPOND_TO_PROVIDER_REFERRALS = "respond:provider_referrals"
+
+
+def get_family_request_principal(
+    credentials: CredentialsDep,
+    settings: SettingsDep,
+) -> AuthPrincipal | None:
+    if settings.public_demo_mode or settings.app_env.strip().lower() != "production":
+        return None
+    principal = get_current_principal(credentials, settings)
+    if CREATE_CARE_REQUESTS not in principal.permissions:
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    return principal
+
 
 @lru_cache(maxsize=8)
 def _jwks_client(issuer: str) -> PyJWKClient:
@@ -31,28 +49,16 @@ def get_current_principal(
     credentials: CredentialsDep,
     settings: SettingsDep,
 ) -> AuthPrincipal:
-    if not settings.auth0_configured:
-        if settings.app_env in {"development", "test"}:
-            return AuthPrincipal(
-                subject="local-development",
-                permissions=frozenset(
-                    {
-                        "read:operator",
-                        "manage:providers",
-                        "submit:provider_application",
-                        "manage:referrals",
-                    }
-                ),
-            )
-        raise HTTPException(
-            status_code=503,
-            detail="Staff authentication is not configured",
-        )
     if credentials is None:
         raise HTTPException(
             status_code=401,
             detail="Authentication required",
             headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not settings.auth0_configured:
+        raise HTTPException(
+            status_code=503,
+            detail="Auth0 authentication is not configured",
         )
 
     try:

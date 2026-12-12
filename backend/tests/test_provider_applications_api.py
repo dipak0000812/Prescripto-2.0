@@ -36,6 +36,10 @@ def client(monkeypatch: pytest.MonkeyPatch):
             session.close()
 
     app.dependency_overrides[get_db_session] = override_get_db
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="provider-review-test",
+        permissions=frozenset({"submit:provider_application", "manage:providers"}),
+    )
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
@@ -137,6 +141,27 @@ def test_provider_application_validates_indian_phone_and_pin(
     application_payload["contact_phone"] = "+915987654321"
     response = client.post("/provider-applications", json=application_payload)
     assert response.status_code == 422
+
+
+def test_provider_applicant_can_only_read_own_application(
+    client: TestClient,
+    application_payload: dict,
+) -> None:
+    applicant = AuthPrincipal(
+        subject="auth0|provider-one",
+        permissions=frozenset({"submit:provider_application"}),
+    )
+    app.dependency_overrides[get_current_principal] = lambda: applicant
+    submitted = client.post("/provider-applications", json=application_payload)
+    assert submitted.status_code == 201
+
+    another_provider = AuthPrincipal(
+        subject="auth0|provider-two",
+        permissions=frozenset({"submit:provider_application"}),
+    )
+    app.dependency_overrides[get_current_principal] = lambda: another_provider
+    assert client.get("/provider-applications/mine").json() == []
+    assert client.get("/admin/providers").status_code == 403
 
 
 def test_evaluation_approval_does_not_mark_application_as_verified(

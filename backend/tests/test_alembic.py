@@ -36,6 +36,9 @@ def test_all_alembic_migrations_upgrade_clean_sqlite_database(tmp_path, monkeypa
             revision = connection.execute(
                 "SELECT version_num FROM alembic_version"
             ).fetchone()[0]
+            referral_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(referrals)")
+            }
 
         assert {
             "provider_applications",
@@ -48,6 +51,7 @@ def test_all_alembic_migrations_upgrade_clean_sqlite_database(tmp_path, monkeypa
             "family_profile_resume_tokens",
             "notification_outbox",
         } <= tables
-        assert revision == "f4b3c2a198de"
+        assert "family_auth0_subject" in referral_columns
+        assert revision == "c2f7a10d4b8e"
     finally:
         clear_settings_cache()

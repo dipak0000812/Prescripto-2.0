@@ -25,6 +25,7 @@ from app.db.tables import (
     SessionRecord,
 )
 from app.models.intake import IntakeRecord
+from app.security.auth0 import AuthPrincipal, get_family_request_principal
 from app.security.session_access import (
     issue_session_access,
     require_session_access,
@@ -55,6 +56,10 @@ router = APIRouter(prefix="/sessions", tags=["sessions"])
 DbSession = Annotated[Session, Depends(get_db_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 SessionAccessDep = Annotated[SessionRecord, Depends(require_session_access)]
+FamilyRequestPrincipalDep = Annotated[
+    AuthPrincipal | None,
+    Depends(get_family_request_principal),
+]
 
 
 @router.post("", response_model=CreateSessionResponse)
@@ -130,7 +135,13 @@ def read_session(
             else None
         ),
         referral=(
-            {"provider_id": referral.provider_id, "status": referral.status} if referral else None
+            {
+                "reference_id": referral.id,
+                "provider_id": referral.provider_id,
+                "status": referral.status,
+            }
+            if referral
+            else None
         ),
         contact_verified=session.phone_verified_at is not None,
     )
@@ -217,7 +228,10 @@ def choose_provider(
             db,
             session_id,
             payload.provider_id,
-            allow_demo=settings.app_env != "production" or settings.public_demo_mode,
+            allow_demo=(
+                settings.app_env.strip().lower() != "production"
+                or settings.public_demo_mode
+            ),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -330,6 +344,7 @@ def submit_referral(
     db: DbSession,
     settings: SettingsDep,
     session: SessionAccessDep,
+    family_principal: FamilyRequestPrincipalDep,
 ) -> dict:
     try:
         result = confirm_referral(
@@ -337,7 +352,12 @@ def submit_referral(
             session_id,
             share_consent=payload.share_consent,
             contact_verified=session.phone_verified_at is not None,
-            is_production=settings.app_env == "production" and not settings.public_demo_mode,
+            is_production=(
+                settings.app_env.strip().lower() == "production"
+                and not settings.public_demo_mode
+            ),
+            is_demo=settings.public_demo_mode,
+            family_subject=family_principal.subject if family_principal else None,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

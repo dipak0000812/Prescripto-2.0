@@ -11,7 +11,9 @@ from fastapi.staticfiles import StaticFiles
 from app.api.demo import router as demo_router
 from app.api.family_profiles import router as family_profiles_router
 from app.api.family_profiles import session_router as saved_profile_session_router
+from app.api.family_requests import router as family_requests_router
 from app.api.operator import router as operator_router
+from app.api.provider_referrals import router as provider_referrals_router
 from app.api.providers import admin_router as provider_admin_router
 from app.api.providers import router as provider_applications_router
 from app.api.referrals import router as referral_admin_router
@@ -134,10 +136,12 @@ app.add_middleware(
 )
 
 app.include_router(sessions_router)
+app.include_router(family_requests_router)
 app.include_router(family_profiles_router)
 app.include_router(saved_profile_session_router)
 app.include_router(demo_router)
 app.include_router(operator_router)
+app.include_router(provider_referrals_router)
 app.include_router(provider_applications_router)
 app.include_router(provider_admin_router)
 app.include_router(referral_admin_router)

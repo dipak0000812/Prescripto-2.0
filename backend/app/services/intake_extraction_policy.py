@@ -268,7 +268,14 @@ def can_apply_patch_field(
     if field_key == "relationship":
         caller_relationship = intake.caller.relationship_to_care_recipient
         if not _is_empty(caller_relationship) and state not in EARLY_INTAKE_STATES:
-            return False
+            return caller_relationship == "family member" and new_value in {
+                "daughter",
+                "son",
+                "spouse",
+                "wife",
+                "husband",
+                "caregiver",
+            }
         return state in EARLY_INTAKE_STATES or _is_empty(caller_relationship)
 
     if field_key == "care_recipient_role":

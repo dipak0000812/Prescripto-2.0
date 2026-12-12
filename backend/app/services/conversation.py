@@ -583,6 +583,8 @@ def confirm_referral(
     share_consent: bool,
     contact_verified: bool,
     is_production: bool,
+    is_demo: bool,
+    family_subject: str | None,
 ) -> dict:
     session = db.get(SessionRecord, session_id)
     if session is None:
@@ -594,6 +596,8 @@ def confirm_referral(
         raise ValueError("Consent to store information is required")
     if not share_consent:
         raise ValueError("Consent to share information with this provider is required")
+    if is_production and not family_subject:
+        raise ValueError("Sign in before submitting a care request")
     if is_production and not contact_verified:
         raise ValueError("Verify the contact phone before submitting a referral")
 
@@ -619,9 +623,13 @@ def confirm_referral(
     referral.share_consent_at = now
     referral.contact_verified_at = session.phone_verified_at if contact_verified else None
     from_status = referral.status
-    if is_production:
-        if from_status != "awaiting_confirmation":
-            raise ValueError("The referral is no longer awaiting confirmation")
+    if from_status != "awaiting_confirmation":
+        raise ValueError("The referral is no longer awaiting confirmation")
+    if is_demo or not is_production:
+        referral.status = "mock_complete"
+        session.status = "completed"
+    else:
+        referral.family_auth0_subject = family_subject
         referral.status = "pending_operator_review"
         db.add(
             ReferralEventRecordORM(
@@ -635,12 +643,10 @@ def confirm_referral(
                 metadata_json={"share_consent": True, "contact_verified": True},
             )
         )
-    else:
-        referral.status = "mock_complete"
-        session.status = "completed"
     db.flush()
     return {
         "session_id": session_id,
+        "reference_id": referral.id,
         "provider_id": referral.provider_id,
         "status": referral.status,
     }

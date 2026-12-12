@@ -1,6 +1,5 @@
 from unittest.mock import patch
 
-import jwt
 import pytest
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
@@ -10,6 +9,7 @@ from app.config import Settings
 from app.security.auth0 import (
     AuthPrincipal,
     get_current_principal,
+    get_family_request_principal,
     require_operator,
 )
 
@@ -21,18 +21,46 @@ def _credentials() -> HTTPAuthorizationCredentials:
     )
 
 
-def test_production_fails_closed_without_auth0_configuration() -> None:
+@pytest.mark.parametrize("app_env", ["development", "test", "production"])
+def test_missing_auth0_configuration_rejects_unauthenticated_access(app_env: str) -> None:
     with pytest.raises(HTTPException) as error:
-        get_current_principal(None, Settings(app_env="production"))
+        get_current_principal(None, Settings(app_env=app_env))
+
+    assert error.value.status_code == 401
+
+
+def test_bearer_token_cannot_be_validated_without_auth0_configuration() -> None:
+    with pytest.raises(HTTPException) as error:
+        get_current_principal(_credentials(), Settings(app_env="development"))
 
     assert error.value.status_code == 503
 
 
-def test_development_without_auth0_keeps_local_operator_workflow() -> None:
-    principal = get_current_principal(None, Settings(app_env="development"))
+def test_family_request_creation_requires_explicit_permission() -> None:
+    settings = Settings(
+        app_env="production",
+        auth0_domain="tenant.example.auth0.com",
+        auth0_audience="https://api.zenkai.example",
+    )
+    with (
+        patch(
+            "app.security.auth0.get_current_principal",
+            return_value=AuthPrincipal(subject="auth0|family", permissions=frozenset()),
+        ),
+        pytest.raises(HTTPException) as error,
+    ):
+        get_family_request_principal(_credentials(), settings)
 
-    assert principal.subject == "local-development"
-    assert "read:operator" in principal.permissions
+    assert error.value.status_code == 403
+
+
+def test_demo_family_request_does_not_require_auth0_identity() -> None:
+    principal = get_family_request_principal(
+        None,
+        Settings(app_env="production", public_demo_mode=True),
+    )
+
+    assert principal is None
 
 
 def test_auth0_token_is_verified_for_expected_issuer_and_audience() -> None:
@@ -78,9 +106,11 @@ def test_invalid_auth0_token_is_rejected() -> None:
         def get_signing_key_from_jwt(self, token: str):
             raise PyJWKClientError("unknown signing key")
 
-    with patch("app.security.auth0._jwks_client", return_value=FakeJwksClient()):
-        with pytest.raises(HTTPException) as error:
-            get_current_principal(_credentials(), settings)
+    with (
+        patch("app.security.auth0._jwks_client", return_value=FakeJwksClient()),
+        pytest.raises(HTTPException) as error,
+    ):
+        get_current_principal(_credentials(), settings)
 
     assert error.value.status_code == 401
 

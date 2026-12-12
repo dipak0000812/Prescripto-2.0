@@ -8,16 +8,28 @@ from sqlalchemy.pool import StaticPool
 
 from app.config import clear_settings_cache
 from app.db.database import Base, get_db_session
-from app.db.tables import MatchRecordORM, ProviderRecordORM, SessionRecord
+from app.db.tables import (
+    MatchRecordORM,
+    ProviderApplicationRecordORM,
+    ProviderRecordORM,
+    ReferralRecordORM,
+    SessionRecord,
+)
 from app.main import app
 from app.models.provider import ProviderRecord
-from app.security.auth0 import AuthPrincipal, get_current_principal
+from app.security.auth0 import (
+    AuthPrincipal,
+    get_current_principal,
+    get_family_request_principal,
+)
 
 
 @pytest.fixture()
 def client(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv("DATABASE_URL", "sqlite+pysqlite:///:memory:")
     monkeypatch.setenv("ENABLE_OLLAMA", "false")
+    monkeypatch.setenv("PUBLIC_DEMO_MODE", "false")
     clear_settings_cache()
 
     engine = create_engine(
@@ -44,6 +56,10 @@ def client(monkeypatch: pytest.MonkeyPatch):
         subject="staff-test",
         permissions=frozenset({"manage:referrals", "manage:providers", "read:operator"}),
     )
+    app.dependency_overrides[get_family_request_principal] = lambda: AuthPrincipal(
+        subject="auth0|family-test",
+        permissions=frozenset({"create:care_requests"}),
+    )
     with TestClient(app) as test_client:
         yield test_client, testing_session_factory
     app.dependency_overrides.clear()
@@ -63,6 +79,7 @@ def _insert_verified_match(session_factory: Callable, session_id: str) -> None:
         },
         pricing={"monthly_min": 18000, "monthly_max": 50000},
         languages=["Marathi", "Hindi", "English"],
+        availability={"status": "accepting_referrals"},
         quality={"license_status": "manually_verified"},
     )
     with session_factory() as db:
@@ -107,6 +124,68 @@ def _insert_verified_match(session_factory: Callable, session_id: str) -> None:
                     "phone": "+912012345678",
                     "email": "care@example.in",
                 },
+            )
+        )
+        db.add(
+            ProviderApplicationRecordORM(
+                auth0_subject="auth0|provider-test",
+                organization_name=provider.name,
+                contact_name="Provider Demo",
+                contact_email="provider@example.in",
+                contact_phone="+912012345678",
+                license_number="SYNTHETIC-123",
+                license_authority="Synthetic test authority",
+                profile_json={
+                    "provider_type": "home_care",
+                    "address": {
+                        "city": "Pune",
+                        "state": "Maharashtra",
+                        "postal_code": "411038",
+                    },
+                    "pricing": {"monthly_min": 18000, "monthly_max": 50000},
+                    "languages": ["Marathi", "Hindi", "English"],
+                    "availability": {"status": "accepting_referrals"},
+                },
+                status="approved",
+                provider_id=provider.id,
+            )
+        )
+        other_provider = provider.model_copy(
+            update={"id": "other-verified-provider", "name": "Other Home Care"}
+        )
+        db.add(
+            ProviderRecordORM(
+                id=other_provider.id,
+                name=other_provider.name,
+                provider_type=other_provider.provider_type,
+                payload_json=other_provider.model_dump(mode="json"),
+                verification_status="verified",
+                is_active=True,
+                contact_json={"phone": "+912012345679"},
+            )
+        )
+        db.add(
+            ProviderApplicationRecordORM(
+                auth0_subject="auth0|other-provider",
+                organization_name=other_provider.name,
+                contact_name="Other Provider",
+                contact_email="other-provider@example.in",
+                contact_phone="+912012345679",
+                license_number="SYNTHETIC-456",
+                license_authority="Synthetic test authority",
+                profile_json={
+                    "provider_type": "home_care",
+                    "address": {
+                        "city": "Pune",
+                        "state": "Maharashtra",
+                        "postal_code": "411038",
+                    },
+                    "pricing": {"monthly_min": 18000, "monthly_max": 50000},
+                    "languages": ["Marathi"],
+                    "availability": {"status": "accepting_referrals"},
+                },
+                status="approved",
+                provider_id=other_provider.id,
             )
         )
         db.add(
@@ -175,7 +254,24 @@ def test_production_referral_requires_verified_phone_and_records_staff_handoff(
     submitted = test_client.post(confirmation_url, json={"share_consent": True})
     assert submitted.status_code == 200
     assert submitted.json()["status"] == "pending_operator_review"
+    with session_factory() as db:
+        referral = db.query(ReferralRecordORM).filter_by(session_id=session_id).one()
+        assert referral.family_auth0_subject == "auth0|family-test"
+        assert submitted.json()["reference_id"] == referral.id
+    session_detail = test_client.get(f"/sessions/{session_id}")
+    assert session_detail.json()["referral"]["reference_id"] == submitted.json()["reference_id"]
 
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="auth0|family-test",
+        permissions=frozenset({"read:own_care_requests"}),
+    )
+    family_cannot_open_admin_queue = test_client.get("/admin/referrals")
+    assert family_cannot_open_admin_queue.status_code == 403
+
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="staff-test",
+        permissions=frozenset({"manage:referrals", "manage:providers", "read:operator"}),
+    )
     queue = test_client.get("/admin/referrals")
     assert queue.status_code == 200
     item = queue.json()[0]
@@ -183,6 +279,124 @@ def test_production_referral_requires_verified_phone_and_records_staff_handoff(
     assert item["provider"]["name"] == "Sahyadri Home Nursing"
     assert item["care_summary"]["postal_code"] == "411038"
 
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="auth0|family-test",
+        permissions=frozenset({"read:own_care_requests"}),
+    )
+    family_requests = test_client.get("/family/requests")
+    assert family_requests.status_code == 200
+    assert family_requests.json()[0]["reference_id"] == item["referral_id"]
+
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="staff-test",
+        permissions=frozenset({"manage:referrals", "manage:providers", "read:operator"}),
+    )
+    assignable = test_client.get("/admin/referrals/providers")
+    assert assignable.status_code == 200
+    assert {row["id"] for row in assignable.json()} == {
+        "verified-provider",
+        "other-verified-provider",
+    }
+
+    unapproved_assignment = test_client.post(
+        f"/admin/referrals/{item['referral_id']}/assign",
+        json={
+            "provider_id": "unapproved-provider",
+            "notes": "Attempting an assignment to an unapproved provider.",
+        },
+    )
+    assert unapproved_assignment.status_code == 422
+
+    assigned = test_client.post(
+        f"/admin/referrals/{item['referral_id']}/assign",
+        json={
+            "provider_id": "verified-provider",
+            "notes": "Assigned after reviewing fit, availability, and family preferences.",
+        },
+    )
+    assert assigned.status_code == 200
+    assert assigned.json()["status"] == "provider_assigned"
+
+    sent_to_provider = test_client.post(
+        f"/admin/referrals/{item['referral_id']}/send",
+        json={"notes": "Referral available in the provider's secure Zenkai inbox."},
+    )
+    assert sent_to_provider.status_code == 200
+    assert sent_to_provider.json()["status"] == "submitted_to_provider"
+    duplicate_send = test_client.post(
+        f"/admin/referrals/{item['referral_id']}/send",
+        json={"notes": "Attempting to send the same referral a second time."},
+    )
+    assert duplicate_send.status_code == 409
+
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="auth0|provider-test",
+        permissions=frozenset({"read:provider_referrals", "respond:provider_referrals"}),
+    )
+    provider_inbox = test_client.get("/provider/referrals")
+    assert provider_inbox.status_code == 200
+    assert provider_inbox.json()[0]["referral_id"] == item["referral_id"]
+    assert provider_inbox.json()[0]["family"]["phone"] == "+919876543210"
+
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="auth0|other-provider",
+        permissions=frozenset({"read:provider_referrals"}),
+    )
+    other_provider_inbox = test_client.get("/provider/referrals")
+    assert other_provider_inbox.status_code == 200
+    assert other_provider_inbox.json() == []
+    other_provider_referral = test_client.get(
+        f"/provider/referrals/{item['referral_id']}"
+    )
+    assert other_provider_referral.status_code == 404
+
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="auth0|other-provider",
+        permissions=frozenset(),
+    )
+    no_provider_permission = test_client.get("/provider/referrals")
+    assert no_provider_permission.status_code == 403
+
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="auth0|provider-test",
+        permissions=frozenset({"read:provider_referrals", "respond:provider_referrals"}),
+    )
+    provider_response = test_client.post(
+        f"/provider/referrals/{item['referral_id']}/respond",
+        json={
+            "status": "provider_accepted",
+            "response": "We can support this family's requested care preferences.",
+        },
+    )
+    assert provider_response.status_code == 200
+    assert provider_response.json()["status"] == "provider_accepted"
+    duplicate_response = test_client.post(
+        f"/provider/referrals/{item['referral_id']}/respond",
+        json={
+            "status": "provider_declined",
+            "response": "This referral has already been accepted.",
+        },
+    )
+    assert duplicate_response.status_code == 409
+
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="auth0|family-test",
+        permissions=frozenset(
+            {"read:own_care_requests", "withdraw:own_care_requests"}
+        ),
+    )
+    family_status = test_client.get("/family/requests")
+    assert family_status.status_code == 200
+    assert family_status.json()[0]["status"] == "provider_accepted"
+    cannot_withdraw_after_handoff = test_client.post(
+        f"/family/requests/{item['referral_id']}/withdraw"
+    )
+    assert cannot_withdraw_after_handoff.status_code == 409
+
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="staff-test",
+        permissions=frozenset({"manage:referrals", "manage:providers", "read:operator"}),
+    )
     contacted = test_client.post(
         f"/admin/referrals/{item['referral_id']}/status",
         json={
@@ -190,20 +404,13 @@ def test_production_referral_requires_verified_phone_and_records_staff_handoff(
             "notes": "Called the provider and confirmed the service area.",
         },
     )
-    assert contacted.status_code == 200
-    handed_off = test_client.post(
-        f"/admin/referrals/{item['referral_id']}/status",
-        json={
-            "status": "submitted_to_provider",
-            "notes": "Shared the consented care summary with the provider.",
-        },
-    )
-    assert handed_off.status_code == 200
+    assert contacted.status_code == 409
     events = test_client.get(f"/admin/referrals/{item['referral_id']}/events")
     assert [event["to_status"] for event in events.json()] == [
         "pending_operator_review",
-        "contacted_provider",
+        "provider_assigned",
         "submitted_to_provider",
+        "provider_accepted",
     ]
 
 
@@ -243,3 +450,29 @@ def test_evaluation_demo_allows_demo_listing_and_records_mock_referral(
     )
     assert submitted.status_code == 200
     assert submitted.json()["status"] == "mock_complete"
+    assert submitted.json()["reference_id"]
+    with session_factory() as db:
+        referral = db.query(ReferralRecordORM).filter_by(session_id=session_id).one()
+        assert referral.family_auth0_subject is None
+
+
+def test_local_guest_confirmation_remains_simulated_without_auth0(client) -> None:
+    test_client, session_factory = client
+    app.dependency_overrides.pop(get_family_request_principal)
+    session_id = test_client.post("/sessions").json()["session_id"]
+    _insert_verified_match(session_factory, session_id)
+
+    selected = test_client.post(
+        f"/sessions/{session_id}/select-provider",
+        json={"provider_id": "verified-provider"},
+    )
+    assert selected.status_code == 200
+    submitted = test_client.post(
+        f"/sessions/{session_id}/confirm-referral",
+        json={"share_consent": True},
+    )
+    assert submitted.status_code == 200
+    assert submitted.json()["status"] == "mock_complete"
+    with session_factory() as db:
+        referral = db.query(ReferralRecordORM).filter_by(session_id=session_id).one()
+        assert referral.family_auth0_subject is None

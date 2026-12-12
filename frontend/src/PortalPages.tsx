@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import {
+  assignAdminReferral,
   deactivateProvider,
+  getAssignableReferralProviders,
   getAdminProviders,
   getAdminProviderApplications,
   getAdminReferrals,
   getMyProviderApplications,
+  getProviderReferrals,
   getStaffAccess,
   reviewProviderApplication,
+  respondToProviderReferral,
+  sendAdminReferral,
   submitProviderApplication,
   updateAdminReferral,
 } from "./api";
@@ -15,6 +20,8 @@ import type {
   ProviderApplication,
   ProviderApplicationSubmission,
   ProviderListing,
+  ProviderReferralItem,
+  ReferralProviderOption,
   ReferralQueueItem,
 } from "./api";
 import { useAuthSession } from "./authContext";
@@ -61,6 +68,7 @@ const supportOptions: Record<string, string> = {
 const referralStatuses = [
   "pending_operator_review",
   "contacted_provider",
+  "provider_assigned",
   "submitted_to_provider",
   "provider_accepted",
   "provider_declined",
@@ -70,13 +78,9 @@ const referralStatuses = [
 
 const nextReferralStatuses: Record<string, string[]> = {
   pending_operator_review: ["contacted_provider", "cancelled"],
-  contacted_provider: ["submitted_to_provider", "cancelled"],
-  submitted_to_provider: [
-    "provider_accepted",
-    "provider_declined",
-    "completed",
-    "cancelled",
-  ],
+  contacted_provider: ["cancelled"],
+  provider_assigned: ["cancelled"],
+  submitted_to_provider: ["cancelled"],
   provider_accepted: ["completed", "cancelled"],
   provider_declined: ["cancelled"],
 };
@@ -149,11 +153,14 @@ function SignInPrompt({
 
 export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
   const auth = useAuthSession();
+  const demoMode = isPublicDemoMode();
   const [form, setForm] = useState(initialForm);
   const [supports, setSupports] = useState<Record<string, boolean>>(
     Object.fromEntries(Object.keys(supportOptions).map((key) => [key, false])),
   );
   const [applications, setApplications] = useState<ProviderApplication[]>([]);
+  const [providerReferrals, setProviderReferrals] = useState<ProviderReferralItem[]>([]);
+  const [providerReferralNotes, setProviderReferralNotes] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -166,21 +173,28 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
       return;
     }
     let active = true;
-    void getMyProviderApplications(auth.getAccessToken)
-      .then((items) => {
+    void (async () => {
+      const items = await getMyProviderApplications(auth.getAccessToken);
+      if (active) {
+        setApplications(items);
+      }
+      if (!demoMode && items.some((application) => application.status === "approved")) {
+        const referrals = await getProviderReferrals(auth.getAccessToken);
         if (active) {
-          setApplications(items);
+          setProviderReferrals(referrals);
         }
-      })
-      .catch((cause: unknown) => {
-        if (active) {
-          setError(cause instanceof Error ? cause.message : "Unable to load applications");
-        }
-      });
+      } else if (active) {
+        setProviderReferrals([]);
+      }
+    })().catch((cause: unknown) => {
+      if (active) {
+        setError(cause instanceof Error ? cause.message : "Unable to load provider account");
+      }
+    });
     return () => {
       active = false;
     };
-  }, [auth.authenticated, auth.getAccessToken]);
+  }, [auth.authenticated, auth.getAccessToken, demoMode]);
 
   function updateField(name: keyof typeof initialForm, value: string) {
     setForm((current) => ({ ...current, [name]: value }));
@@ -229,6 +243,44 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
       setForm(initialForm);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to submit application");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function refreshProviderInbox() {
+    setLoading(true);
+    setError(null);
+    try {
+      setProviderReferrals(await getProviderReferrals(auth.getAccessToken));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to refresh provider inbox");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function respondToReferral(
+    referral: ProviderReferralItem,
+    status: "provider_accepted" | "provider_declined",
+  ) {
+    const response = providerReferralNotes[referral.referral_id]?.trim() ?? "";
+    if (response.length < 10) {
+      setError("Enter a response of at least 10 characters before submitting.");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      await respondToProviderReferral(
+        referral.referral_id,
+        status,
+        response,
+        auth.getAccessToken,
+      );
+      await refreshProviderInbox();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to respond to referral");
     } finally {
       setLoading(false);
     }
@@ -401,6 +453,97 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
                 </div>
               </section>
             ) : null}
+            {applications.some((application) => application.status === "approved") ? (
+              <section className="portal-card">
+                <div className="portal-card-heading">
+                  <div>
+                    <p className="portal-kicker">PROVIDER INBOX</p>
+                    <h2>Incoming referrals</h2>
+                  </div>
+                  <button
+                    type="button"
+                    className="portal-secondary"
+                    onClick={() => void refreshProviderInbox()}
+                    disabled={loading || demoMode}
+                  >
+                    Refresh inbox
+                  </button>
+                </div>
+                {demoMode ? (
+                  <p className="portal-notice">Demo listings are synthetic and cannot receive referrals.</p>
+                ) : (
+                  <>
+                    <p className="portal-helper">
+                      This inbox is refreshed manually. No email, call, or push notification is sent.
+                    </p>
+                    {providerReferrals.length === 0 ? (
+                      <p className="portal-empty">No referrals have been sent to your approved provider profile.</p>
+                    ) : null}
+                    <div className="portal-application-list">
+                      {providerReferrals.map((referral) => (
+                        <article className="review-card" key={referral.referral_id}>
+                          <div className="review-card-heading">
+                            <div>
+                              <h3>Referral {referral.referral_id}</h3>
+                              <p>{referral.status.replaceAll("_", " ")} · {referral.care_summary.city || "Location not provided"}</p>
+                            </div>
+                            <span className="status-tag status-verified">{referral.status.replaceAll("_", " ")}</span>
+                          </div>
+                          <div className="referral-summary-grid">
+                            <section>
+                              <h4>Family contact</h4>
+                              <p>{referral.family.name || "Not provided"} ({referral.family.relationship || "relationship not provided"})</p>
+                              <p>{referral.family.phone || "No phone recorded"}</p>
+                            </section>
+                            <section>
+                              <h4>Care summary</h4>
+                              <p>Age {referral.care_summary.recipient_age ?? "not provided"} · PIN {referral.care_summary.postal_code || "not provided"}</p>
+                              <p>{referral.care_summary.care_types.join(", ") || "Care type not specified"} · {referral.care_summary.urgency || "timing not specified"}</p>
+                              <p>Budget ≤ ₹{referral.care_summary.monthly_budget_max?.toLocaleString("en-IN") ?? "not provided"} / month</p>
+                              <p>Languages: {referral.care_summary.languages.join(", ") || "not specified"}</p>
+                            </section>
+                          </div>
+                          {referral.response ? <p className="portal-helper">Your response: {referral.response}</p> : null}
+                          {referral.status === "submitted_to_provider" ? (
+                            <>
+                              <label className="review-note">
+                                Response or reason
+                                <textarea
+                                  rows={2}
+                                  value={providerReferralNotes[referral.referral_id] ?? ""}
+                                  onChange={(event) => setProviderReferralNotes((current) => ({
+                                    ...current,
+                                    [referral.referral_id]: event.target.value,
+                                  }))}
+                                />
+                              </label>
+                              <div className="review-actions">
+                                <button
+                                  type="button"
+                                  className="portal-primary"
+                                  disabled={loading}
+                                  onClick={() => void respondToReferral(referral, "provider_accepted")}
+                                >
+                                  Accept referral
+                                </button>
+                                <button
+                                  type="button"
+                                  className="portal-danger"
+                                  disabled={loading}
+                                  onClick={() => void respondToReferral(referral, "provider_declined")}
+                                >
+                                  Decline referral
+                                </button>
+                              </div>
+                            </>
+                          ) : null}
+                        </article>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </section>
+            ) : null}
           </>
         )}
       </main>
@@ -414,10 +557,12 @@ export function StaffPortalPage({ onBack }: PortalPageProps) {
   const [applications, setApplications] = useState<ProviderApplication[]>([]);
   const [providers, setProviders] = useState<ProviderListing[]>([]);
   const [referrals, setReferrals] = useState<ReferralQueueItem[]>([]);
+  const [referralProviders, setReferralProviders] = useState<ReferralProviderOption[]>([]);
   const [permissions, setPermissions] = useState<string[]>([]);
   const [applicationNotes, setApplicationNotes] = useState<Record<string, string>>({});
   const [providerNotes, setProviderNotes] = useState<Record<string, string>>({});
   const [referralNotes, setReferralNotes] = useState<Record<string, string>>({});
+  const [assignmentProviderIds, setAssignmentProviderIds] = useState<Record<string, string>>({});
   const [referralFilter, setReferralFilter] = useState("pending_operator_review");
   const [nextStatuses, setNextStatuses] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
@@ -431,7 +576,7 @@ export function StaffPortalPage({ onBack }: PortalPageProps) {
       setPermissions(access.permissions);
       const canManageProviders = access.permissions.includes("manage:providers");
       const canManageReferrals = access.permissions.includes("manage:referrals");
-      const [applicationRows, providerRows, referralRows] = await Promise.all([
+      const [applicationRows, providerRows, referralRows, referralProviderRows] = await Promise.all([
         canManageProviders
           ? getAdminProviderApplications(auth.getAccessToken)
           : Promise.resolve([]),
@@ -439,10 +584,14 @@ export function StaffPortalPage({ onBack }: PortalPageProps) {
         canManageReferrals
           ? getAdminReferrals(status, auth.getAccessToken)
           : Promise.resolve([]),
+        canManageReferrals
+          ? getAssignableReferralProviders(auth.getAccessToken)
+          : Promise.resolve([]),
       ]);
       setApplications(applicationRows);
       setProviders(providerRows);
       setReferrals(referralRows);
+      setReferralProviders(referralProviderRows);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to load staff dashboard");
     } finally {
@@ -499,6 +648,48 @@ export function StaffPortalPage({ onBack }: PortalPageProps) {
       setReferralFilter(status);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to update referral");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function assignReferral(referral: ReferralQueueItem) {
+    const providerId = assignmentProviderIds[referral.referral_id];
+    const notes = referralNotes[referral.referral_id]?.trim() ?? "";
+    if (!providerId || notes.length < 10) {
+      setError("Choose an approved provider and enter an assignment reason of at least 10 characters.");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      await assignAdminReferral(
+        referral.referral_id,
+        providerId,
+        notes,
+        auth.getAccessToken,
+      );
+      setReferralFilter("provider_assigned");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to assign provider");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function sendReferral(referral: ReferralQueueItem) {
+    const notes = referralNotes[referral.referral_id]?.trim() ?? "";
+    if (notes.length < 10) {
+      setError("Enter an operational note of at least 10 characters before sending.");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      await sendAdminReferral(referral.referral_id, notes, auth.getAccessToken);
+      setReferralFilter("submitted_to_provider");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to send referral");
     } finally {
       setLoading(false);
     }
@@ -715,6 +906,48 @@ export function StaffPortalPage({ onBack }: PortalPageProps) {
                         onChange={(event) => setReferralNotes((current) => ({ ...current, [referral.referral_id]: event.target.value }))}
                       />
                     </label>
+                    {["pending_operator_review", "contacted_provider"].includes(referral.status) ? (
+                      <div className="review-actions">
+                        <select
+                          aria-label={`Approved provider for ${referral.referral_id}`}
+                          value={assignmentProviderIds[referral.referral_id] ?? ""}
+                          onChange={(event) => setAssignmentProviderIds((current) => ({
+                            ...current,
+                            [referral.referral_id]: event.target.value,
+                          }))}
+                        >
+                          <option value="">Choose approved provider</option>
+                          {referralProviders.map((provider) => (
+                            <option key={provider.id} value={provider.id}>
+                              {provider.name} · {provider.city} · ₹{provider.monthly_min.toLocaleString("en-IN")}–₹{provider.monthly_max.toLocaleString("en-IN")} / month · {provider.availability.replaceAll("_", " ")}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="portal-primary"
+                          disabled={loading || referralProviders.length === 0}
+                          onClick={() => void assignReferral(referral)}
+                        >
+                          Assign selected provider
+                        </button>
+                      </div>
+                    ) : null}
+                    {referral.status === "provider_assigned" ? (
+                      <>
+                        <p className="portal-helper">
+                          Placing this in the provider&apos;s Zenkai inbox does not send an email or make a phone call.
+                        </p>
+                        <button
+                          type="button"
+                          className="portal-primary"
+                          disabled={loading}
+                          onClick={() => void sendReferral(referral)}
+                        >
+                          Send to provider inbox
+                        </button>
+                      </>
+                    ) : null}
                     {(nextReferralStatuses[referral.status] ?? []).length > 0 ? (
                       <div className="review-actions">
                         <select
