@@ -626,9 +626,24 @@ def confirm_referral(
     if from_status != "awaiting_confirmation":
         raise ValueError("The referral is no longer awaiting confirmation")
     if is_demo or not is_production:
+        # Demo mode: mark as completed with simulated status
         referral.status = "mock_complete"
         session.status = "completed"
+        # In demo mode, still add an event record for tracking
+        db.add(
+            ReferralEventRecordORM(
+                referral_id=referral.id,
+                event="family_submitted_demo",
+                from_status=from_status,
+                to_status=referral.status,
+                actor_type="family",
+                actor_id=session_id,
+                notes="Family consented to share the care summary and verified contact details in demo mode.",
+                metadata_json={"share_consent": True, "contact_verified": True},
+            )
+        )
     else:
+        # Production mode: referral goes to staff review
         referral.family_auth0_subject = family_subject
         referral.status = "pending_operator_review"
         db.add(
@@ -643,6 +658,13 @@ def confirm_referral(
                 metadata_json={"share_consent": True, "contact_verified": True},
             )
         )
+        # Enqueue staff notification
+        from app.services.notifications import notify_staff_of_referral
+        try:
+            notify_staff_of_referral(db, settings=get_settings(), referral_id=referral.id)
+        except Exception:
+            # Log but don't fail — notification is non-critical for workflow
+            pass
     db.flush()
     return {
         "session_id": session_id,

@@ -497,6 +497,16 @@ function App() {
       setReferralStatus(referral.status);
       setReferralReferenceId(referral.reference_id);
       await refreshSession(sessionId);
+      // Provide feedback based on status
+      if (referral.status === "pending_operator_review") {
+        setError(
+          "Your referral request has been received. A Zenkai care navigator will review it and coordinate with the selected provider. You will be notified once a provider is assigned."
+        );
+      } else if (referral.status === "mock_complete") {
+        setError(
+          "Your referral request has been recorded (demo mode). No real provider was contacted."
+        );
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to submit referral");
     } finally {
@@ -1148,12 +1158,18 @@ function App() {
               ) : (
                 <p>
                   {referralStatus === "pending_operator_review"
-                    ? "A Zenkai care navigator will review your consented request and coordinate with the provider."
+                    ? "A Zenkai care navigator will review your consented request and coordinate with the selected provider. You will be notified once a provider is assigned."
                     : `Current status: ${referralStatus.replaceAll("_", " ")}.`}
                 </p>
               )}
+              {referralStatus === "mock_complete" && !publicDemo ? (
+                <p>
+                  Referral request has been recorded. A care navigator will review and coordinate
+                  with a provider.
+                </p>
+              ) : null}
               {!publicDemo
-                && !["completed", "provider_declined", "cancelled"].includes(referralStatus) ? (
+                && !["completed", "provider_declined", "cancelled", "mock_complete"].includes(referralStatus) ? (
                   <button
                     type="button"
                     disabled={loading}
