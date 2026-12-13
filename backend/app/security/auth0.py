@@ -4,7 +4,7 @@ from functools import lru_cache
 from typing import Annotated, Any
 
 import jwt
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
 from jwt.exceptions import PyJWKClientError, PyJWTError
@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db.database import get_db_session
-from app.db.tables import ProviderApplicationRecordORM
+from app.db.tables import ProviderApplicationRecordORM, UserRecordORM
+from app.security.auth import AUTH_COOKIE_NAME, decode_access_token
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -25,11 +26,13 @@ PROVIDER_ROLE = "provider"
 STAFF_ROLE = "staff"
 ADMIN_ROLE = "admin"
 
+
 @dataclass(frozen=True)
 class AuthPrincipal:
     subject: str
     permissions: frozenset[str]
     roles: frozenset[str] = frozenset()
+
 
 CREATE_CARE_REQUESTS = "create:care_requests"
 READ_OWN_CARE_REQUESTS = "read:own_care_requests"
@@ -49,9 +52,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
             READ_NOTIFICATIONS,
         }
     ),
-    PROVIDER_APPLICANT_ROLE: frozenset(
-        {SUBMIT_PROVIDER_APPLICATION, READ_NOTIFICATIONS}
-    ),
+    PROVIDER_APPLICANT_ROLE: frozenset({SUBMIT_PROVIDER_APPLICATION, READ_NOTIFICATIONS}),
     PROVIDER_ROLE: frozenset(
         {READ_PROVIDER_REFERRALS, RESPOND_TO_PROVIDER_REFERRALS, READ_NOTIFICATIONS}
     ),
@@ -74,10 +75,17 @@ STAFF_PERMISSIONS = frozenset({"read:operator", "manage:providers", "manage:refe
 def get_family_request_principal(
     credentials: CredentialsDep,
     settings: SettingsDep,
+    request: Request = None,  # type: ignore[assignment]
+    db: Annotated[Session | None, Depends(get_db_session)] = None,
 ) -> AuthPrincipal | None:
-    if not settings.is_real_deployment:
+    if settings.public_demo_mode:
         return None
-    principal = get_current_principal(credentials, settings)
+    has_auth = credentials is not None or (
+        request is not None and bool(request.cookies.get(AUTH_COOKIE_NAME))
+    )
+    if not settings.is_real_deployment and not has_auth:
+        return None
+    principal = get_current_principal(credentials, settings, request=request, db=db)
     if CREATE_CARE_REQUESTS not in principal.permissions:
         raise HTTPException(status_code=403, detail="Insufficient permissions")
     return principal
@@ -88,28 +96,61 @@ def _jwks_client(issuer: str) -> PyJWKClient:
     return PyJWKClient(f"{issuer}.well-known/jwks.json")
 
 
-def get_current_principal(
-    credentials: CredentialsDep,
-    settings: SettingsDep,
-) -> AuthPrincipal:
-    if credentials is None:
-        raise HTTPException(
-            status_code=401,
-            detail="Authentication required",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    if not settings.auth0_configured:
-        raise HTTPException(
-            status_code=503,
-            detail="Auth0 authentication is not configured",
-        )
+def _permissions_for_roles(roles: set[str]) -> frozenset[str]:
+    permission_set: set[str] = set()
+    for role in roles:
+        if role in ROLE_PERMISSIONS:
+            permission_set.update(ROLE_PERMISSIONS[role])
+    return frozenset(permission_set)
 
-    try:
-        signing_key = _jwks_client(settings.auth0_issuer).get_signing_key_from_jwt(
-            credentials.credentials
+
+def _principal_from_local_token(
+    token: str,
+    settings: Settings,
+    db: Session | None,
+) -> AuthPrincipal:
+    claims = decode_access_token(token, settings)
+    subject = claims.get("sub")
+    if not isinstance(subject, str) or not subject:
+        raise HTTPException(status_code=401, detail="Access token has no subject")
+
+    if db is not None:
+        user = db.get(UserRecordORM, subject)
+        if user is None or not user.is_active:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid or expired access token",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        raw_roles = user.roles_json or []
+    else:
+        raw_roles = claims.get("roles", [])
+
+    if not isinstance(raw_roles, list) or not all(
+        isinstance(role, str) and role in ROLE_PERMISSIONS for role in raw_roles
+    ):
+        raise HTTPException(status_code=403, detail="Invalid role claims")
+
+    base_principal = AuthPrincipal(
+        subject=subject,
+        permissions=_permissions_for_roles(set(raw_roles)),
+        roles=frozenset(raw_roles),
+    )
+    if db is not None:
+        roles = set(effective_roles(db, base_principal))
+        return AuthPrincipal(
+            subject=subject,
+            permissions=_permissions_for_roles(roles),
+            roles=frozenset(roles),
         )
+    return base_principal
+
+
+def _principal_from_auth0_token(token: str, settings: Settings) -> AuthPrincipal:
+    try:
+        signing_key = _jwks_client(settings.auth0_issuer).get_signing_key_from_jwt(token)
         claims: dict[str, Any] = jwt.decode(
-            credentials.credentials,
+            token,
             signing_key.key,
             algorithms=["RS256"],
             audience=settings.auth0_audience,
@@ -148,6 +189,45 @@ def get_current_principal(
         subject=subject,
         permissions=frozenset(permission_set),
         roles=frozenset(role_set),
+    )
+
+
+def get_current_principal(
+    credentials: CredentialsDep,
+    settings: SettingsDep,
+    request: Request = None,  # type: ignore[assignment]
+    db: Annotated[Session | None, Depends(get_db_session)] = None,
+) -> AuthPrincipal:
+    token = credentials.credentials if credentials is not None else None
+    if not token and request is not None:
+        token = request.cookies.get(AUTH_COOKIE_NAME)
+
+    if not token:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not settings.auth_configured:
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication is not configured",
+        )
+
+    try:
+        algorithm = jwt.get_unverified_header(token).get("alg")
+    except PyJWTError:
+        algorithm = None
+
+    if algorithm == "HS256" and settings.local_auth_configured:
+        return _principal_from_local_token(token, settings, db)
+    if settings.auth0_configured and algorithm != "HS256":
+        return _principal_from_auth0_token(token, settings)
+    if settings.local_auth_configured:
+        return _principal_from_local_token(token, settings, db)
+    raise HTTPException(
+        status_code=503,
+        detail="Authentication is not configured",
     )
 
 

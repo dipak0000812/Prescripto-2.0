@@ -20,6 +20,7 @@ from app.db.tables import (
     ProviderApplicationRecordORM,
     ProviderAuditEventORM,
     ProviderRecordORM,
+    UserRecordORM,
 )
 from app.models.provider import ProviderRecord, ProviderReferral
 from app.security.auth0 import AuthPrincipal, require_permission
@@ -235,6 +236,13 @@ def approve_provider_application(
     application.reviewed_by = reviewer.subject
     application.reviewed_at = now
     application.provider_id = provider.id
+    applicant_user = db.get(UserRecordORM, application.auth0_subject)
+    if applicant_user is not None:
+        roles = list(applicant_user.roles_json or [])
+        if "provider" not in roles:
+            roles.append("provider")
+            applicant_user.roles_json = roles
+            applicant_user.updated_at = now
     db.flush()
     try:
         notify_provider_application_decision(

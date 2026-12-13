@@ -6,7 +6,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=(".env", ".env.local"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
     app_env: str = "development"
     log_level: str = "INFO"
@@ -25,6 +29,8 @@ class Settings(BaseSettings):
     vite_auth0_domain: str = ""
     vite_auth0_client_id: str = ""
     vite_auth0_audience: str = ""
+    jwt_secret: str = ""
+    access_token_expire_minutes: int = Field(default=10080, gt=0)
     vite_contact_phone: str = ""
     vite_support_email: str = ""
     support_email: str = ""
@@ -88,12 +94,19 @@ class Settings(BaseSettings):
         return bool(self.auth0_domain.strip() and self.auth0_audience.strip())
 
     @property
+    def local_auth_configured(self) -> bool:
+        return bool(self.jwt_secret.strip())
+
+    @property
+    def auth_configured(self) -> bool:
+        return self.local_auth_configured or self.auth0_configured
+
+    @property
     def is_deployed(self) -> bool:
-        return (
-            self.app_env.strip().lower() in {"production", "staging"}
-            or self.zenkai_deployment_mode.strip().lower()
-            in {"evaluation", "staging", "production"}
-        )
+        return self.app_env.strip().lower() in {
+            "production",
+            "staging",
+        } or self.zenkai_deployment_mode.strip().lower() in {"evaluation", "staging", "production"}
 
     @property
     def is_real_deployment(self) -> bool:
@@ -132,10 +145,10 @@ class Settings(BaseSettings):
 
     def validate_production_settings(self) -> None:
         deployment_mode = self.zenkai_deployment_mode.strip().lower()
-        production_like = (
-            self.app_env.strip().lower() in {"production", "staging"}
-            or deployment_mode in {"evaluation", "staging", "production"}
-        )
+        production_like = self.app_env.strip().lower() in {
+            "production",
+            "staging",
+        } or deployment_mode in {"evaluation", "staging", "production"}
         if not production_like:
             return
         missing: list[str] = []
@@ -145,8 +158,8 @@ class Settings(BaseSettings):
             missing.append("PUBLIC_DEMO_MODE=true for evaluation deployments")
         elif deployment_mode in {"staging", "production"} and self.public_demo_mode:
             missing.append("PUBLIC_DEMO_MODE=false outside the evaluation deployment")
-        if not self.auth0_configured:
-            missing.append("AUTH0_DOMAIN and AUTH0_AUDIENCE")
+        if not self.auth_configured:
+            missing.append("JWT_SECRET or AUTH0_DOMAIN and AUTH0_AUDIENCE")
         if not self.use_alembic:
             missing.append("USE_ALEMBIC=true")
         if not self.database_url.startswith(("postgresql://", "postgresql+")):
@@ -178,9 +191,7 @@ class Settings(BaseSettings):
         if self.enable_telephony and not self.twilio_phone_number.strip():
             missing.append("TWILIO_PHONE_NUMBER for inbound voice service")
         if missing:
-            raise ValueError(
-                "Production configuration is incomplete: " + "; ".join(missing)
-            )
+            raise ValueError("Production configuration is incomplete: " + "; ".join(missing))
 
 
 @lru_cache

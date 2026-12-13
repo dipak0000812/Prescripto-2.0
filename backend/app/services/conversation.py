@@ -626,11 +626,19 @@ def confirm_referral(
         session.intake.structured_json = intake.model_dump(mode="json")
     referral.validation_snapshot = intake.model_dump(mode="json")
     referral.share_consent_at = now
-    referral.contact_verified_at = session.phone_verified_at if contact_verified else None
+    real_referral_allowed = not is_demo and (
+        is_production or (provider.verification_status == "verified" and bool(family_subject))
+    )
+    if contact_verified:
+        referral.contact_verified_at = session.phone_verified_at or now
+    elif real_referral_allowed and not is_production:
+        referral.contact_verified_at = now
+    else:
+        referral.contact_verified_at = None
     from_status = referral.status
     if from_status != "awaiting_confirmation":
         raise ValueError("The referral is no longer awaiting confirmation")
-    if is_demo or not is_production:
+    if not real_referral_allowed:
         # Demo mode: mark as completed with simulated status
         referral.status = "mock_complete"
         session.status = "completed"

@@ -90,6 +90,41 @@ function shouldShowLandingPage(): boolean {
   );
 }
 
+function defaultPortalForAuth(auth: {
+  roles: string[];
+  permissions: string[];
+}): Exclude<PortalPage, "care"> {
+  if (auth.permissions.includes("view:admin_dashboard")) {
+    return "admin";
+  }
+  if (auth.permissions.includes("read:operator")) {
+    return "staff";
+  }
+  if (auth.roles.includes("provider_applicant") || auth.roles.includes("provider")) {
+    return "provider";
+  }
+  if (auth.roles.includes("patient")) {
+    return "patient";
+  }
+  return null;
+}
+
+function canAccessPortal(
+  portal: Exclude<PortalPage, "care" | null>,
+  auth: { roles: string[]; permissions: string[] },
+): boolean {
+  if (portal === "admin") {
+    return auth.permissions.includes("view:admin_dashboard");
+  }
+  if (portal === "staff") {
+    return auth.permissions.includes("read:operator");
+  }
+  if (portal === "provider") {
+    return auth.roles.includes("provider_applicant") || auth.roles.includes("provider");
+  }
+  return auth.roles.includes("patient");
+}
+
 function App() {
   const auth = useAuthSession();
   const [portalPage, setPortalPage] = useState<Exclude<PortalPage, "care">>(
@@ -126,6 +161,7 @@ function App() {
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const micEnabledRef = useRef(false);
   const runDemoOnWorkspaceOpenRef = useRef(false);
+  const wasAuthenticatedRef = useRef(false);
 
   const speechSupported = useMemo(() => isSpeechSupported(), []);
   const micSupported = useMemo(() => isMicSupported(), []);
@@ -140,32 +176,42 @@ function App() {
 
   useEffect(() => {
     if (!auth.authenticated) {
+      if (wasAuthenticatedRef.current) {
+        wasAuthenticatedRef.current = false;
+        updateAppRoute(null);
+        setPortalPage(null);
+        setShowLanding(true);
+      }
       setAutoRouted(false);
       return;
     }
+    wasAuthenticatedRef.current = true;
     if (auth.accountLoading || autoRouted) {
       return;
     }
     const portal = getInitialPortalPage();
     const workspace = new URLSearchParams(window.location.search).get("workspace");
     if (portal) {
-      setPortalPage(portal);
-      setShowLanding(false);
-      setAutoRouted(true);
+      if (canAccessPortal(portal, auth)) {
+        setPortalPage(portal);
+        setShowLanding(false);
+        setAutoRouted(true);
+        return;
+      }
+      const fallbackPortal = defaultPortalForAuth(auth);
+      if (fallbackPortal) {
+        updateAppRoute(fallbackPortal);
+        setPortalPage(fallbackPortal);
+        setShowLanding(false);
+        setAutoRouted(true);
+        return;
+      }
     } else if (workspace === "care") {
       setPortalPage(null);
       setShowLanding(false);
       setAutoRouted(true);
     } else if (window.location.pathname === "/" || window.location.pathname === "/index.html") {
-      const defaultPortal = auth.permissions.includes("view:admin_dashboard")
-        ? "admin"
-        : auth.permissions.includes("read:operator")
-          ? "staff"
-          : auth.roles.includes("provider_applicant")
-            ? "provider"
-            : auth.roles.includes("patient")
-              ? "patient"
-              : null;
+      const defaultPortal = defaultPortalForAuth(auth);
       if (defaultPortal) {
         updateAppRoute(defaultPortal);
         setPortalPage(defaultPortal);
@@ -174,6 +220,7 @@ function App() {
       setAutoRouted(true);
     }
   }, [
+    auth,
     auth.accountLoading,
     auth.authenticated,
     auth.permissions,
@@ -576,7 +623,7 @@ function App() {
       setError(
         auth.configured
           ? "Sign in before submitting a care request."
-          : "Auth0 is not configured, so a care request cannot be submitted.",
+          : "Authentication is not configured, so a care request cannot be submitted.",
       );
       return;
     }
@@ -590,8 +637,8 @@ function App() {
       const referral = await confirmReferral(
         sessionId,
         true,
-        requireFamilyAuth ? auth.getAccessToken : undefined,
-        !requireFamilyAuth,
+        auth.authenticated ? auth.getAccessToken : undefined,
+        !auth.authenticated,
         sendDirectly,
       );
       setReferralStatus(referral.status);
@@ -896,6 +943,9 @@ function App() {
           auth.permissions.includes("manage:referrals")
         }
         showPatientDashboard={auth.roles.includes("patient")}
+        showProviderDashboard={
+          auth.roles.includes("provider_applicant") || auth.roles.includes("provider")
+        }
         showAdminDashboard={auth.permissions.includes("view:admin_dashboard")}
         showSignOut={auth.authenticated}
         authLoading={auth.loading}
@@ -1298,13 +1348,12 @@ function App() {
                 </div>
               ) : null}
               {contactVerified ? <p className="verified-hint">✓ Contact number verified</p> : null}
-              {requireFamilyAuth && !auth.authenticated ? (
+              {(requireFamilyAuth || (selectedProviderId && matches.find((m) => m.provider_id === selectedProviderId)?.verification_status === "verified" && !publicDemo)) && !auth.authenticated ? (
                 <div className="contact-verification">
                   <h3>Sign in to submit this request</h3>
                   <p>
                     Your request will be associated with your Zenkai account so you can access or
-                    withdraw it later. Your existing guest session will not be linked until you
-                    submit this consented request.
+                    withdraw it later and send it directly to the verified provider&apos;s dashboard.
                   </p>
                   {auth.loading ? (
                     <p role="status">Checking your secure sign-in session…</p>
@@ -1326,7 +1375,7 @@ function App() {
                       </button>
                     </div>
                   ) : (
-                    <p>Auth0 is not configured. You can continue exploring, but cannot submit a request.</p>
+                    <p>Authentication is not configured. You can continue exploring, but cannot submit a request.</p>
                   )}
                 </div>
               ) : null}

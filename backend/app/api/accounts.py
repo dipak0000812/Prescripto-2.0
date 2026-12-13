@@ -1,20 +1,29 @@
 import json
 import re
+import uuid
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db.database import get_db_session
 from app.db.tables import PatientProfileRecordORM, UserRecordORM
+from app.security.auth import (
+    authenticate_user,
+    clear_auth_cookie,
+    create_access_token,
+    hash_password,
+    set_auth_cookie,
+)
 from app.security.auth0 import (
     CREATE_CARE_REQUESTS,
     PROVIDER_PERMISSIONS,
     PROVIDER_ROLE,
+    ROLE_PERMISSIONS,
     AuthPrincipal,
     effective_roles,
     get_current_principal,
@@ -22,6 +31,8 @@ from app.security.auth0 import (
 )
 
 router = APIRouter(prefix="/account", tags=["accounts"])
+auth_router = APIRouter(prefix="/auth", tags=["authentication"])
+
 DbSession = Annotated[Session, Depends(get_db_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 AccountPrincipal = Annotated[AuthPrincipal, Depends(get_current_principal)]
@@ -29,6 +40,43 @@ PatientPrincipal = Annotated[
     AuthPrincipal,
     Depends(require_permission(CREATE_CARE_REQUESTS)),
 ]
+
+
+def _normalize_email(value: str) -> str:
+    normalized = value.strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", normalized):
+        raise ValueError("Provide a valid email address")
+    return normalized
+
+
+class SignupRequest(BaseModel):
+    email: str = Field(..., max_length=320)
+    password: str = Field(..., min_length=8, max_length=128)
+    full_name: str = Field(..., min_length=2, max_length=255)
+    role: Literal["patient", "provider_applicant"] = "patient"
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        return _normalize_email(value)
+
+    @field_validator("full_name")
+    @classmethod
+    def validate_full_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Provide your full name")
+        return cleaned
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., max_length=320)
+    password: str = Field(..., min_length=1, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        return _normalize_email(value)
 
 
 class AccountSyncRequest(BaseModel):
@@ -40,19 +88,24 @@ class AccountSyncRequest(BaseModel):
     def validate_email(cls, value: str | None) -> str | None:
         if value is None or not value.strip():
             return None
-        normalized = value.strip().lower()
-        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", normalized):
-            raise ValueError("Provide a valid email address")
-        return normalized
+        return _normalize_email(value)
 
 
 class PatientProfile(BaseModel):
     display_name: str = Field(min_length=2, max_length=150)
-    phone: str | None = Field(default=None, max_length=16)
+    phone: str | None = Field(default=None, max_length=32)
     relationship_to_recipient: str | None = Field(default=None, max_length=80)
     city: str | None = Field(default=None, max_length=100)
     state: str | None = Field(default=None, max_length=100)
-    postal_code: str | None = Field(default=None, max_length=6)
+    postal_code: str | None = Field(default=None, max_length=12)
+
+    @field_validator("display_name")
+    @classmethod
+    def validate_display_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Provide a display name of at least 2 characters")
+        return cleaned
 
     @field_validator("phone")
     @classmethod
@@ -64,6 +117,8 @@ class PatientProfile(BaseModel):
             normalized = normalized[3:]
         elif normalized.startswith("91") and len(normalized) == 12:
             normalized = normalized[2:]
+        elif normalized.startswith("0") and len(normalized) == 11:
+            normalized = normalized[1:]
         if not re.fullmatch(r"[6-9][0-9]{9}", normalized):
             raise ValueError("Provide a valid Indian 10-digit mobile number")
         return f"+91{normalized}"
@@ -71,9 +126,14 @@ class PatientProfile(BaseModel):
     @field_validator("postal_code")
     @classmethod
     def validate_postal_code(cls, value: str | None) -> str | None:
-        if value is not None and value and not re.fullmatch(r"[0-9]{6}", value):
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if not re.fullmatch(r"[0-9]{6}", cleaned):
             raise ValueError("Provide a valid six-digit Indian PIN code")
-        return value
+        return cleaned
 
 
 class AccountResponse(BaseModel):
@@ -82,6 +142,13 @@ class AccountResponse(BaseModel):
     name: str | None
     roles: list[str]
     permissions: list[str]
+
+
+class AuthTokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    user: AccountResponse
 
 
 def _ensure_user_record(
@@ -120,6 +187,48 @@ def _account_response(
     )
 
 
+def _principal_for_user(db: Session, user: UserRecordORM) -> AuthPrincipal:
+    raw_roles = [role for role in (user.roles_json or []) if role in ROLE_PERMISSIONS]
+    permissions: set[str] = set()
+    for role in raw_roles:
+        permissions.update(ROLE_PERMISSIONS[role])
+    base = AuthPrincipal(
+        subject=user.auth0_subject,
+        permissions=frozenset(permissions),
+        roles=frozenset(raw_roles),
+    )
+    resolved_roles = effective_roles(db, base)
+    for role in resolved_roles:
+        if role in ROLE_PERMISSIONS:
+            permissions.update(ROLE_PERMISSIONS[role])
+    return AuthPrincipal(
+        subject=user.auth0_subject,
+        permissions=frozenset(permissions),
+        roles=resolved_roles,
+    )
+
+
+def _issue_session_response(
+    *,
+    db: Session,
+    user: UserRecordORM,
+    response: Response,
+    settings: Settings,
+) -> AuthTokenResponse:
+    principal = _principal_for_user(db, user)
+    token = create_access_token(
+        subject=user.auth0_subject,
+        roles=sorted(principal.roles),
+        settings=settings,
+    )
+    set_auth_cookie(response, token, settings)
+    return AuthTokenResponse(
+        access_token=token,
+        expires_in=settings.access_token_expire_minutes * 60,
+        user=_account_response(db, principal),
+    )
+
+
 def _profile_cipher(settings: Settings) -> Fernet:
     if not settings.family_profile_encryption_configured:
         raise HTTPException(
@@ -127,6 +236,84 @@ def _profile_cipher(settings: Settings) -> Fernet:
             detail="Patient profile encryption is not configured",
         )
     return Fernet(settings.family_profile_encryption_key.strip().encode())
+
+
+@auth_router.post(
+    "/signup",
+    response_model=AuthTokenResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def signup(
+    payload: SignupRequest,
+    response: Response,
+    db: DbSession,
+    settings: SettingsDep,
+) -> AuthTokenResponse:
+    existing = db.query(UserRecordORM).filter(UserRecordORM.email == payload.email).first()
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="An account with this email already exists",
+        )
+
+    user = UserRecordORM(
+        auth0_subject=f"local|{uuid.uuid4()}",
+        email=payload.email,
+        display_name=payload.full_name,
+        roles_json=[payload.role],
+        password_hash=hash_password(payload.password),
+        is_active=True,
+    )
+    db.add(user)
+    db.flush()
+    return _issue_session_response(
+        db=db,
+        user=user,
+        response=response,
+        settings=settings,
+    )
+
+
+@auth_router.post("/login", response_model=AuthTokenResponse)
+def login(
+    payload: LoginRequest,
+    response: Response,
+    db: DbSession,
+    settings: SettingsDep,
+) -> AuthTokenResponse:
+    user = authenticate_user(
+        email=payload.email,
+        password=payload.password,
+        db=db,
+    )
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password",
+        )
+    return _issue_session_response(
+        db=db,
+        user=user,
+        response=response,
+        settings=settings,
+    )
+
+
+@auth_router.post("/logout")
+def logout(
+    response: Response,
+    settings: SettingsDep,
+) -> dict[str, str]:
+    clear_auth_cookie(response, settings)
+    return {"message": "Successfully logged out"}
+
+
+@auth_router.get("/me", response_model=AccountResponse)
+def read_auth_me(
+    db: DbSession,
+    principal: AccountPrincipal,
+) -> AccountResponse:
+    return _account_response(db, principal)
 
 
 @router.get("/me", response_model=AccountResponse)
@@ -163,9 +350,7 @@ def get_patient_profile(
     if record is None:
         return None
     try:
-        profile_json = _profile_cipher(settings).decrypt(
-            record.encrypted_profile.encode()
-        )
+        profile_json = _profile_cipher(settings).decrypt(record.encrypted_profile.encode())
     except InvalidToken as exc:
         raise HTTPException(
             status_code=500,

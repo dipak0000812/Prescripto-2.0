@@ -8,6 +8,7 @@ from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from app.api.accounts import auth_router
 from app.api.accounts import router as accounts_router
 from app.api.admin_dashboard import router as admin_dashboard_router
 from app.api.demo import router as demo_router
@@ -90,10 +91,7 @@ async def _notification_worker() -> None:
 async def lifespan(app: FastAPI):
     runtime_settings = get_settings()
     runtime_settings.validate_production_settings()
-    if (
-        runtime_settings.is_real_deployment
-        and runtime_settings.enable_telephony
-    ):
+    if runtime_settings.is_real_deployment and runtime_settings.enable_telephony:
         from app.voice.availability import telephony_pipeline_available
 
         if not telephony_pipeline_available():
@@ -142,6 +140,7 @@ app.add_middleware(
 app.include_router(sessions_router)
 app.include_router(family_requests_router)
 app.include_router(accounts_router)
+app.include_router(auth_router)
 app.include_router(notifications_router)
 app.include_router(admin_dashboard_router)
 app.include_router(family_profiles_router)
@@ -169,11 +168,9 @@ def runtime_config() -> Response:
         "apiBaseUrl": "",
         "auth0Domain": runtime_settings.vite_auth0_domain or runtime_settings.auth0_domain,
         "auth0ClientId": runtime_settings.vite_auth0_client_id,
-        "auth0Audience": runtime_settings.vite_auth0_audience
-        or runtime_settings.auth0_audience,
+        "auth0Audience": runtime_settings.vite_auth0_audience or runtime_settings.auth0_audience,
         "contactPhone": runtime_settings.vite_contact_phone,
-        "supportEmail": runtime_settings.vite_support_email
-        or runtime_settings.support_email,
+        "supportEmail": runtime_settings.vite_support_email or runtime_settings.support_email,
         "publicDemo": runtime_settings.public_demo_mode,
     }
     script = "window.__ZENKAI_CONFIG__ = " + json.dumps(config).replace("<", "\\u003c") + ";"

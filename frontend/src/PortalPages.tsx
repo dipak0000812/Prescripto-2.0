@@ -11,9 +11,11 @@ import {
   getAdminUsers,
   getFamilyCareRequests,
   getMyProviderApplications,
+  getNotifications,
   getPatientProfile,
   getProviderReferrals,
   getStaffAccess,
+  markNotificationRead,
   savePatientProfile,
   reviewProviderApplication,
   respondToProviderReferral,
@@ -25,6 +27,7 @@ import type {
   AdminDashboard,
   AdminUser,
   FamilyCareRequestItem,
+  InAppNotification,
   PatientProfile,
   ProviderApplication,
   ProviderApplicationSubmission,
@@ -155,7 +158,7 @@ function SignInPrompt({
       <p>
         {configured
           ? "Sign in with your Zenkai account to continue."
-          : "Auth0 is not configured for this deployment. Ask the administrator to finish identity setup."}
+          : "Authentication is not configured for this deployment. Ask the administrator to finish identity setup."}
       </p>
       {loading ? <p role="status">Checking your secure sign-in session…</p> : null}
       {!loading && configured ? (
@@ -178,18 +181,29 @@ function NoAccessPrompt({
   title,
   message,
   onLogin,
+  onSignUp,
+  signUpLabel,
 }: {
   title: string;
   message: string;
   onLogin: () => void;
+  onSignUp?: () => void;
+  signUpLabel?: string;
 }) {
   return (
     <section className="portal-card portal-signin">
       <h2>{title}</h2>
       <p>{message}</p>
-      <button type="button" className="portal-primary" onClick={onLogin}>
-        Sign in with an authorized account
-      </button>
+      <div className="portal-actions">
+        <button type="button" className="portal-primary" onClick={onLogin}>
+          Sign in with an authorized account
+        </button>
+        {onSignUp ? (
+          <button type="button" className="portal-secondary" onClick={onSignUp}>
+            {signUpLabel ?? "Create account"}
+          </button>
+        ) : null}
+      </div>
     </section>
   );
 }
@@ -203,6 +217,9 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
   );
   const [applications, setApplications] = useState<ProviderApplication[]>([]);
   const [providerReferrals, setProviderReferrals] = useState<ProviderReferralItem[]>([]);
+  const [providerNotifications, setProviderNotifications] = useState<InAppNotification[]>([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [showApplicationForm, setShowApplicationForm] = useState(false);
   const [providerReferralNotes, setProviderReferralNotes] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -211,29 +228,34 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
     (application) => application.status === "pending_review",
   );
 
+  const loadProviderDashboard = useCallback(async () => {
+    const [items, notificationsResult] = await Promise.all([
+      getMyProviderApplications(auth.getAccessToken),
+      getNotifications(auth.getAccessToken),
+    ]);
+    setApplications(items);
+    setProviderNotifications(notificationsResult.items);
+    setUnreadNotifications(notificationsResult.unread_count);
+    const approved =
+      auth.roles.includes("provider") ||
+      items.some((application) => application.status === "approved");
+    if (!demoMode && approved) {
+      setProviderReferrals(await getProviderReferrals(auth.getAccessToken));
+    } else {
+      setProviderReferrals([]);
+    }
+  }, [auth.getAccessToken, auth.roles, demoMode]);
+
   useEffect(() => {
     if (
       !auth.authenticated ||
       auth.accountLoading ||
-      !auth.roles.includes("provider_applicant")
+      (!auth.roles.includes("provider_applicant") && !auth.roles.includes("provider"))
     ) {
       return;
     }
     let active = true;
-    void (async () => {
-      const items = await getMyProviderApplications(auth.getAccessToken);
-      if (active) {
-        setApplications(items);
-      }
-      if (!demoMode && items.some((application) => application.status === "approved")) {
-        const referrals = await getProviderReferrals(auth.getAccessToken);
-        if (active) {
-          setProviderReferrals(referrals);
-        }
-      } else if (active) {
-        setProviderReferrals([]);
-      }
-    })().catch((cause: unknown) => {
+    void loadProviderDashboard().catch((cause: unknown) => {
       if (active) {
         setError(cause instanceof Error ? cause.message : "Unable to load provider account");
       }
@@ -241,7 +263,7 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
     return () => {
       active = false;
     };
-  }, [auth.accountLoading, auth.authenticated, auth.getAccessToken, auth.roles, demoMode]);
+  }, [auth.accountLoading, auth.authenticated, auth.roles, loadProviderDashboard]);
 
   function updateField(name: keyof typeof initialForm, value: string) {
     setForm((current) => ({ ...current, [name]: value }));
@@ -285,8 +307,9 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
 
     try {
       await submitProviderApplication(application, auth.getAccessToken);
-      setApplications(await getMyProviderApplications(auth.getAccessToken));
-      setNotice("Application received. It will remain unpublished until a Zenkai reviewer verifies it.");
+      await loadProviderDashboard();
+      setShowApplicationForm(false);
+      setNotice("Organization profile submitted. It is under verification review; incoming requests and notifications will appear on your dashboard.");
       setForm(initialForm);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to submit application");
@@ -317,11 +340,23 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
     setLoading(true);
     setError(null);
     try {
-      setProviderReferrals(await getProviderReferrals(auth.getAccessToken));
+      await loadProviderDashboard();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to refresh provider inbox");
+      setError(cause instanceof Error ? cause.message : "Unable to refresh provider dashboard");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function markProviderNotificationRead(notificationId: string) {
+    try {
+      const updated = await markNotificationRead(notificationId, auth.getAccessToken);
+      setProviderNotifications((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      setUnreadNotifications((current) => Math.max(0, current - 1));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to update notification");
     }
   }
 
@@ -351,37 +386,256 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
     }
   }
 
+  const isProviderUser =
+    auth.roles.includes("provider_applicant") || auth.roles.includes("provider");
+  const isApprovedProvider =
+    auth.roles.includes("provider") ||
+    applications.some((application) => application.status === "approved");
+  const latestApplication = applications[0] ?? null;
+  const shouldShowForm = applications.length === 0 || showApplicationForm;
+
   return (
     <div className="portal-shell">
       <PortalHeader
-        title="Join the care network"
-        description="Apply to become a listed care provider. Every application is reviewed before families can see or match with it."
+        title={auth.authenticated && isProviderUser ? "Provider dashboard" : "Join the care network"}
+        description={
+          auth.authenticated && isProviderUser
+            ? "Manage your organization profile, track verification status, and respond to incoming referrals."
+            : "Apply to become a listed care provider. Every application is reviewed before families can see or match with it."
+        }
         onBack={onBack}
         userName={auth.userName}
         onLogout={auth.logout}
       />
       <main className="portal-content">
-        {!auth.authenticated || !auth.roles.includes("provider_applicant") ? (
+        {!auth.authenticated ? (
           <SignInPrompt
-            title={auth.authenticated ? "Provider access required" : "Provider account"}
+            title="Provider account"
             onLogin={() => void signIn()}
             onSignUp={() => void signUp()}
             configured={auth.configured}
             loading={auth.loading || auth.accountLoading}
           />
+        ) : auth.accountLoading ? (
+          <p role="status">Restoring your secure account…</p>
+        ) : !isProviderUser ? (
+          <NoAccessPrompt
+            title="Provider access required"
+            message={`You are signed in as ${auth.userName ?? "this account"} (${auth.roles.join(", ") || "no provider role"}). Sign in with a Care Provider account or create a new one with account type "Care provider organization".`}
+            onLogin={() => void signIn()}
+            onSignUp={() => void signUp()}
+            signUpLabel="Create provider account"
+          />
         ) : (
           <>
+            {latestApplication || isApprovedProvider ? (
+              <>
+                <section className="portal-card">
+                  <div className="portal-card-heading">
+                    <div>
+                      <p className="portal-kicker">USER CARE REQUESTS</p>
+                      <h2>Incoming referral requests</h2>
+                    </div>
+                    <button
+                      type="button"
+                      className="portal-secondary"
+                      onClick={() => void refreshProviderInbox()}
+                      disabled={loading}
+                    >
+                      Refresh dashboard
+                    </button>
+                  </div>
+                  {demoMode ? (
+                    <p className="portal-notice">Demo listings are synthetic and cannot receive referrals.</p>
+                  ) : !isApprovedProvider ? (
+                    <p className="portal-notice">
+                      {latestApplication?.status === "rejected"
+                        ? "Your organization profile was not approved. Update and resubmit your organization details below to receive user requests."
+                        : "Your organization profile is under verification review. Once approved by an administrator, care requests from users routed to your organization will appear here."}
+                    </p>
+                  ) : (
+                    <>
+                      <p className="portal-helper">
+                        Family care requests routed to your verified organization profile appear here.
+                      </p>
+                      {providerReferrals.length === 0 ? (
+                        <p className="portal-empty">No care requests have been sent to your organization yet.</p>
+                      ) : null}
+                      <div className="portal-application-list">
+                        {providerReferrals.map((referral) => (
+                          <article className="review-card" key={referral.referral_id}>
+                            <div className="review-card-heading">
+                              <div>
+                                <h3>Referral {referral.referral_id}</h3>
+                                <p>{referral.status.replaceAll("_", " ")} · {referral.care_summary.city || "Location not provided"}</p>
+                              </div>
+                              <span className="status-tag status-verified">{referral.status.replaceAll("_", " ")}</span>
+                            </div>
+                            <div className="referral-summary-grid">
+                              <section>
+                                <h4>Family contact</h4>
+                                <p>{referral.family.name || "Not provided"} ({referral.family.relationship || "relationship not provided"})</p>
+                                <p>{referral.family.phone || "No phone recorded"}</p>
+                              </section>
+                              <section>
+                                <h4>Care summary</h4>
+                                <p>Age {referral.care_summary.recipient_age ?? "not provided"} · PIN {referral.care_summary.postal_code || "not provided"}</p>
+                                <p>{referral.care_summary.care_types.join(", ") || "Care type not specified"} · {referral.care_summary.urgency || "timing not specified"}</p>
+                                <p>Budget ≤ ₹{referral.care_summary.monthly_budget_max?.toLocaleString("en-IN") ?? "not provided"} / month</p>
+                                <p>Languages: {referral.care_summary.languages.join(", ") || "not specified"}</p>
+                              </section>
+                            </div>
+                            {referral.response ? <p className="portal-helper">Your response: {referral.response}</p> : null}
+                            {referral.status === "submitted_to_provider" ||
+                            referral.status === "pending_provider_response" ? (
+                              <>
+                                <label className="review-note">
+                                  Response or reason
+                                  <textarea
+                                    rows={2}
+                                    value={providerReferralNotes[referral.referral_id] ?? ""}
+                                    onChange={(event) => setProviderReferralNotes((current) => ({
+                                      ...current,
+                                      [referral.referral_id]: event.target.value,
+                                    }))}
+                                  />
+                                </label>
+                                <div className="review-actions">
+                                  <button
+                                    type="button"
+                                    className="portal-primary"
+                                    disabled={loading}
+                                    onClick={() => void respondToReferral(referral, "provider_accepted")}
+                                  >
+                                    Accept referral
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="portal-danger"
+                                    disabled={loading}
+                                    onClick={() => void respondToReferral(referral, "provider_declined")}
+                                  >
+                                    Decline referral
+                                  </button>
+                                </div>
+                              </>
+                            ) : null}
+                          </article>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </section>
+
+                <section className="portal-card">
+                  <div className="portal-card-heading">
+                    <div>
+                      <p className="portal-kicker">ORGANIZATION NOTIFICATIONS</p>
+                      <h2>Notifications ({unreadNotifications} unread)</h2>
+                    </div>
+                    <button
+                      type="button"
+                      className="portal-secondary"
+                      onClick={() => void refreshProviderInbox()}
+                      disabled={loading}
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                  {providerNotifications.length === 0 ? (
+                    <p className="portal-empty">No organization notifications yet. Verification updates and incoming user request alerts will appear here.</p>
+                  ) : (
+                    <div className="portal-application-list">
+                      {providerNotifications.map((item) => (
+                        <article className="portal-application-row" key={item.id}>
+                          <div>
+                            <strong>{item.title}</strong>
+                            <span>{new Date(item.created_at).toLocaleString()}</span>
+                          </div>
+                          {!item.read_at ? (
+                            <button
+                              type="button"
+                              className="portal-secondary"
+                              onClick={() => void markProviderNotificationRead(item.id)}
+                            >
+                              Mark read
+                            </button>
+                          ) : (
+                            <span className="status-tag status-verified">Read</span>
+                          )}
+                          <p>{item.body}</p>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                {latestApplication ? (
+                <section className="portal-card">
+                  <div className="portal-card-heading">
+                    <div>
+                      <p className="portal-kicker">ORGANIZATION PROFILE</p>
+                      <h2>{latestApplication.organization_name}</h2>
+                    </div>
+                    <span className={`status-tag status-${latestApplication.status}`}>
+                      {latestApplication.status.replaceAll("_", " ")}
+                    </span>
+                  </div>
+                  <dl className="review-details">
+                    <div>
+                      <dt>Contact person</dt>
+                      <dd>{latestApplication.contact_name}</dd>
+                    </div>
+                    <div>
+                      <dt>Contact email &amp; phone</dt>
+                      <dd>{latestApplication.contact_email} · {latestApplication.contact_phone}</dd>
+                    </div>
+                    <div>
+                      <dt>Registration / license</dt>
+                      <dd>{latestApplication.license_number} ({latestApplication.license_authority})</dd>
+                    </div>
+                    <div>
+                      <dt>Care category &amp; area</dt>
+                      <dd>{latestApplication.profile.provider_type.replaceAll("_", " ")} · {latestApplication.profile.address.city}, {latestApplication.profile.address.state} {latestApplication.profile.address.postal_code}</dd>
+                    </div>
+                    <div>
+                      <dt>Monthly pricing</dt>
+                      <dd>₹{latestApplication.profile.pricing.monthly_min.toLocaleString("en-IN")} – ₹{latestApplication.profile.pricing.monthly_max.toLocaleString("en-IN")}</dd>
+                    </div>
+                    {latestApplication.review_notes ? (
+                      <div>
+                        <dt>Review notes</dt>
+                        <dd>{latestApplication.review_notes}</dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                  {!hasPendingApplication ? (
+                    <div className="portal-actions">
+                      <button
+                        type="button"
+                        className="portal-secondary"
+                        onClick={() => setShowApplicationForm((current) => !current)}
+                      >
+                        {showApplicationForm ? "Hide profile form" : "Submit updated organization profile"}
+                      </button>
+                    </div>
+                  ) : null}
+                </section>
+                ) : null}
+              </>
+            ) : null}
+
+            {shouldShowForm ? (
             <section className="portal-card">
               <div className="portal-card-heading">
                 <div>
-                  <p className="portal-kicker">PROVIDER APPLICATION</p>
+                  <p className="portal-kicker">PROVIDER REGISTRATION</p>
                   <h2>Organization and care profile</h2>
                 </div>
                 <span className="portal-review-badge">Manual review required</span>
               </div>
               <p className="portal-helper">
-                Provide information your organization is authorized to publish. Do not enter patient data.
-                License references are checked by a Zenkai reviewer; this form does not automatically verify credentials.
+                Complete your organization details, registration number, contact details, and care capabilities below. After submitting, your dashboard will show verification status, organization notifications, and incoming user care requests.
               </p>
               <form className="portal-form" onSubmit={(event) => void submit(event)}>
                 <label>
@@ -502,10 +756,11 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
               {error ? <p className="portal-error" role="alert">{error}</p> : null}
               {notice ? <p className="portal-success" role="status">{notice}</p> : null}
             </section>
+            ) : null}
 
-            {applications.length > 0 ? (
+            {applications.length > 1 ? (
               <section className="portal-card">
-                <h2>Your applications</h2>
+                <h2>Previous submissions</h2>
                 <div className="portal-application-list">
                   {applications.map((application) => (
                     <article className="portal-application-row" key={application.id}>
@@ -520,98 +775,9 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
                 </div>
               </section>
             ) : null}
-            {applications.some((application) => application.status === "approved") ? (
-              <section className="portal-card">
-                <div className="portal-card-heading">
-                  <div>
-                    <p className="portal-kicker">PROVIDER INBOX</p>
-                    <h2>Incoming referrals</h2>
-                  </div>
-                  <button
-                    type="button"
-                    className="portal-secondary"
-                    onClick={() => void refreshProviderInbox()}
-                    disabled={loading || demoMode}
-                  >
-                    Refresh inbox
-                  </button>
-                </div>
-                {demoMode ? (
-                  <p className="portal-notice">Demo listings are synthetic and cannot receive referrals.</p>
-                ) : (
-                  <>
-                    <p className="portal-helper">
-                      This inbox is refreshed manually. No email, call, or push notification is sent.
-                    </p>
-                    {providerReferrals.length === 0 ? (
-                      <p className="portal-empty">No referrals have been sent to your approved provider profile.</p>
-                    ) : null}
-                    <div className="portal-application-list">
-                      {providerReferrals.map((referral) => (
-                        <article className="review-card" key={referral.referral_id}>
-                          <div className="review-card-heading">
-                            <div>
-                              <h3>Referral {referral.referral_id}</h3>
-                              <p>{referral.status.replaceAll("_", " ")} · {referral.care_summary.city || "Location not provided"}</p>
-                            </div>
-                            <span className="status-tag status-verified">{referral.status.replaceAll("_", " ")}</span>
-                          </div>
-                          <div className="referral-summary-grid">
-                            <section>
-                              <h4>Family contact</h4>
-                              <p>{referral.family.name || "Not provided"} ({referral.family.relationship || "relationship not provided"})</p>
-                              <p>{referral.family.phone || "No phone recorded"}</p>
-                            </section>
-                            <section>
-                              <h4>Care summary</h4>
-                              <p>Age {referral.care_summary.recipient_age ?? "not provided"} · PIN {referral.care_summary.postal_code || "not provided"}</p>
-                              <p>{referral.care_summary.care_types.join(", ") || "Care type not specified"} · {referral.care_summary.urgency || "timing not specified"}</p>
-                              <p>Budget ≤ ₹{referral.care_summary.monthly_budget_max?.toLocaleString("en-IN") ?? "not provided"} / month</p>
-                              <p>Languages: {referral.care_summary.languages.join(", ") || "not specified"}</p>
-                            </section>
-                          </div>
-                          {referral.response ? <p className="portal-helper">Your response: {referral.response}</p> : null}
-                          {referral.status === "submitted_to_provider" ? (
-                            <>
-                              <label className="review-note">
-                                Response or reason
-                                <textarea
-                                  rows={2}
-                                  value={providerReferralNotes[referral.referral_id] ?? ""}
-                                  onChange={(event) => setProviderReferralNotes((current) => ({
-                                    ...current,
-                                    [referral.referral_id]: event.target.value,
-                                  }))}
-                                />
-                              </label>
-                              <div className="review-actions">
-                                <button
-                                  type="button"
-                                  className="portal-primary"
-                                  disabled={loading}
-                                  onClick={() => void respondToReferral(referral, "provider_accepted")}
-                                >
-                                  Accept referral
-                                </button>
-                                <button
-                                  type="button"
-                                  className="portal-danger"
-                                  disabled={loading}
-                                  onClick={() => void respondToReferral(referral, "provider_declined")}
-                                >
-                                  Decline referral
-                                </button>
-                              </div>
-                            </>
-                          ) : null}
-                        </article>
-                      ))}
-                    </div>
-                  </>
-                )}
-                {auth.accountError ? <p className="portal-error" role="alert">{auth.accountError}</p> : null}
-              </section>
-            ) : null}
+            {error && !shouldShowForm ? <p className="portal-error" role="alert">{error}</p> : null}
+            {notice && !shouldShowForm ? <p className="portal-success" role="status">{notice}</p> : null}
+            {auth.accountError ? <p className="portal-error" role="alert">{auth.accountError}</p> : null}
           </>
         )}
       </main>
@@ -1083,7 +1249,12 @@ export function PatientDashboardPage({ onBack }: PortalPageProps) {
         getPatientProfile(auth.getAccessToken),
         getFamilyCareRequests(auth.getAccessToken),
       ]);
-      setProfile(savedProfile ?? emptyPatientProfile);
+      setProfile(
+        savedProfile ?? {
+          ...emptyPatientProfile,
+          display_name: auth.userName ?? "",
+        },
+      );
       setHasProfile(savedProfile !== null);
       setRequests(careRequests);
     } catch (cause) {
@@ -1091,7 +1262,7 @@ export function PatientDashboardPage({ onBack }: PortalPageProps) {
     } finally {
       setLoading(false);
     }
-  }, [auth.getAccessToken]);
+  }, [auth.getAccessToken, auth.userName]);
 
   useEffect(() => {
     if (
@@ -1129,7 +1300,12 @@ export function PatientDashboardPage({ onBack }: PortalPageProps) {
   }
 
   async function signIn(role: "patient", screenHint?: "signup") {
-    await auth.login({ role, screenHint, forcePrompt: auth.authenticated });
+    setError(null);
+    try {
+      await auth.login({ role, screenHint, forcePrompt: auth.authenticated });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to sign in");
+    }
   }
 
   return (
@@ -1185,6 +1361,7 @@ export function PatientDashboardPage({ onBack }: PortalPageProps) {
                   Mobile phone
                   <input
                     type="tel"
+                    placeholder="+91 98765 43210"
                     value={profile.phone ?? ""}
                     onChange={(event) => updateProfile("phone", event.target.value || null)}
                   />
@@ -1192,6 +1369,7 @@ export function PatientDashboardPage({ onBack }: PortalPageProps) {
                 <label>
                   Relationship to the care recipient
                   <input
+                    placeholder="Daughter, Son, Spouse"
                     value={profile.relationship_to_recipient ?? ""}
                     onChange={(event) =>
                       updateProfile("relationship_to_recipient", event.target.value || null)
@@ -1201,6 +1379,7 @@ export function PatientDashboardPage({ onBack }: PortalPageProps) {
                 <label>
                   City
                   <input
+                    placeholder="Pune"
                     value={profile.city ?? ""}
                     onChange={(event) => updateProfile("city", event.target.value || null)}
                   />
@@ -1208,6 +1387,7 @@ export function PatientDashboardPage({ onBack }: PortalPageProps) {
                 <label>
                   State
                   <input
+                    placeholder="Maharashtra"
                     value={profile.state ?? ""}
                     onChange={(event) => updateProfile("state", event.target.value || null)}
                   />
@@ -1217,6 +1397,7 @@ export function PatientDashboardPage({ onBack }: PortalPageProps) {
                   <input
                     inputMode="numeric"
                     maxLength={6}
+                    placeholder="411038"
                     value={profile.postal_code ?? ""}
                     onChange={(event) =>
                       updateProfile("postal_code", event.target.value || null)
@@ -1227,6 +1408,8 @@ export function PatientDashboardPage({ onBack }: PortalPageProps) {
                   Save profile
                 </button>
               </form>
+              {notice ? <p className="portal-notice" role="status">{notice}</p> : null}
+              {error ? <p className="portal-error" role="alert">{error}</p> : null}
             </section>
 
             <section className="portal-card">
@@ -1261,8 +1444,6 @@ export function PatientDashboardPage({ onBack }: PortalPageProps) {
         )}
         {auth.accountError ? <p className="portal-error" role="alert">{auth.accountError}</p> : null}
         {loading ? <p className="portal-loading" role="status">Loading…</p> : null}
-        {notice ? <p className="portal-notice" role="status">{notice}</p> : null}
-        {error ? <p className="portal-error" role="alert">{error}</p> : null}
       </main>
     </div>
   );
@@ -1383,7 +1564,12 @@ export function AdminDashboardPage({ onBack }: PortalPageProps) {
   }
 
   async function signIn() {
-    await auth.login({ forcePrompt: auth.authenticated });
+    setError(null);
+    try {
+      await auth.login({ forcePrompt: auth.authenticated });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to sign in");
+    }
   }
 
   return (

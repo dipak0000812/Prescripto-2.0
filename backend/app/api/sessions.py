@@ -352,10 +352,25 @@ def submit_referral(
 ) -> dict:
     is_production = settings.is_real_deployment
     provider_application = None
-    if payload.send_directly and is_production:
-        selected_referral = (
-            db.query(ReferralRecordORM).filter_by(session_id=session_id).one_or_none()
+    selected_referral = db.query(ReferralRecordORM).filter_by(session_id=session_id).one_or_none()
+    selected_provider = (
+        db.get(ProviderRecordORM, selected_referral.provider_id)
+        if selected_referral is not None
+        else None
+    )
+    real_direct_referral = (
+        payload.send_directly
+        and not settings.public_demo_mode
+        and (
+            is_production
+            or (
+                family_principal is not None
+                and selected_provider is not None
+                and selected_provider.verification_status == "verified"
+            )
         )
+    )
+    if real_direct_referral:
         if selected_referral is None:
             raise HTTPException(status_code=400, detail="No provider selected")
         provider_application = (

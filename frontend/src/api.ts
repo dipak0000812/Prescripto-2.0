@@ -283,12 +283,88 @@ export type ResumedSession = {
   greeting: string;
 };
 
+export const COOKIE_AUTH_TOKEN = "__cookie_session__";
+
+export type AuthTokenResponse = {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+  user: AccountSummary;
+};
+
+async function authErrorMessage(response: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await response.json()) as { detail?: unknown };
+    if (typeof body.detail === "string" && body.detail.trim()) {
+      return body.detail;
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
+}
+
+export async function fetchAuthMe(): Promise<AccountSummary | null> {
+  const response = await fetch(`${API_BASE}/auth/me`, {
+    credentials: "include",
+  });
+  if (response.status === 401) {
+    return null;
+  }
+  if (!response.ok) {
+    throw new Error(await authErrorMessage(response, "Unable to restore your account"));
+  }
+  return response.json();
+}
+
+export async function authLogin(payload: {
+  email: string;
+  password: string;
+}): Promise<AuthTokenResponse> {
+  const response = await fetch(`${API_BASE}/auth/login`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await authErrorMessage(response, "Unable to sign in"));
+  }
+  return response.json();
+}
+
+export async function authSignup(payload: {
+  email: string;
+  password: string;
+  full_name: string;
+  role: "patient" | "provider_applicant";
+}): Promise<AuthTokenResponse> {
+  const response = await fetch(`${API_BASE}/auth/signup`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await authErrorMessage(response, "Unable to create account"));
+  }
+  return response.json();
+}
+
+export async function authLogout(): Promise<void> {
+  await fetch(`${API_BASE}/auth/logout`, {
+    method: "POST",
+    credentials: "include",
+  });
+}
+
 async function authorizedFetch(
   path: string,
   getAccessToken?: GetAccessToken,
   init: RequestInit = {},
   options: { allowAnonymous?: boolean } = {},
 ): Promise<Response> {
+  const allowAnonymous = options.allowAnonymous ?? false;
   const headers = new Headers(init.headers);
   headers.delete("Authorization");
   if (getAccessToken) {
@@ -296,11 +372,17 @@ async function authorizedFetch(
     if (!token) {
       throw new Error("Unable to acquire an access token. Sign in again and retry.");
     }
-    headers.set("Authorization", `Bearer ${token}`);
-  } else if (!options.allowAnonymous) {
+    if (token !== COOKIE_AUTH_TOKEN) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+  } else if (!allowAnonymous) {
     throw new Error("Authentication is required for this request.");
   }
-  const response = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    credentials: init.credentials ?? "include",
+    headers,
+  });
   if (response.status === 401 && getAccessToken && typeof window !== "undefined") {
     window.dispatchEvent(new Event("zenkai:auth-expired"));
   }
@@ -316,8 +398,24 @@ async function apiErrorMessage(response: Response, fallback: string): Promise<st
   }
   try {
     const body = (await response.json()) as { detail?: unknown };
-    if (typeof body.detail === "string") {
+    if (typeof body.detail === "string" && body.detail.trim()) {
       return body.detail;
+    }
+    if (Array.isArray(body.detail)) {
+      const messages = body.detail
+        .map((item) => {
+          if (typeof item === "object" && item !== null && "msg" in item) {
+            const raw = item.msg;
+            if (typeof raw === "string" && raw.trim()) {
+              return raw.replace(/^Value error,\s*/i, "");
+            }
+          }
+          return null;
+        })
+        .filter((msg): msg is string => Boolean(msg));
+      if (messages.length > 0) {
+        return messages.join("; ");
+      }
     }
   } catch {
     return fallback;

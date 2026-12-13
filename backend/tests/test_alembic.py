@@ -29,16 +29,13 @@ def test_all_alembic_migrations_upgrade_clean_sqlite_database(tmp_path, monkeypa
         with sqlite3.connect(database_path) as connection:
             tables = {
                 row[0]
-                for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type = 'table'"
-                )
+                for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
             }
-            revision = connection.execute(
-                "SELECT version_num FROM alembic_version"
-            ).fetchone()[0]
+            revision = connection.execute("SELECT version_num FROM alembic_version").fetchone()[0]
             referral_columns = {
                 row[1] for row in connection.execute("PRAGMA table_info(referrals)")
             }
+            user_columns = {row[1] for row in connection.execute("PRAGMA table_info(users)")}
 
         assert {
             "provider_applications",
@@ -55,6 +52,7 @@ def test_all_alembic_migrations_upgrade_clean_sqlite_database(tmp_path, monkeypa
             "in_app_notifications",
         } <= tables
         assert "family_auth0_subject" in referral_columns
-        assert revision == "e8f4a19c2d6b"
+        assert {"password_hash", "is_active"} <= user_columns
+        assert revision == "f9a2c4d8e1b0"
     finally:
         clear_settings_cache()

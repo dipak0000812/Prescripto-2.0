@@ -28,14 +28,14 @@ def _credentials() -> HTTPAuthorizationCredentials:
 @pytest.mark.parametrize("app_env", ["development", "test", "production"])
 def test_missing_auth0_configuration_rejects_unauthenticated_access(app_env: str) -> None:
     with pytest.raises(HTTPException) as error:
-        get_current_principal(None, Settings(app_env=app_env))
+        get_current_principal(None, Settings(_env_file=None, app_env=app_env))
 
     assert error.value.status_code == 401
 
 
 def test_bearer_token_cannot_be_validated_without_auth0_configuration() -> None:
     with pytest.raises(HTTPException) as error:
-        get_current_principal(_credentials(), Settings(app_env="development"))
+        get_current_principal(_credentials(), Settings(_env_file=None, app_env="development"))
 
     assert error.value.status_code == 503
 
@@ -159,15 +159,9 @@ def test_safe_auth0_roles_map_to_backend_permissions(
 
 def test_backend_permissions_and_role_claim_match_auth0_setup_docs() -> None:
     repository_root = Path(__file__).resolve().parents[2]
-    setup_document = (repository_root / "docs" / "AUTH0_SETUP.md").read_text(
-        encoding="utf-8"
-    )
-    action_source = (repository_root / "docs" / "auth0-action.js").read_text(
-        encoding="utf-8"
-    )
-    documented_scopes = set(
-        setup_document.split("```text\n", 1)[1].split("```", 1)[0].split()
-    )
+    setup_document = (repository_root / "docs" / "AUTH0_SETUP.md").read_text(encoding="utf-8")
+    action_source = (repository_root / "docs" / "auth0-action.js").read_text(encoding="utf-8")
+    documented_scopes = set(setup_document.split("```text\n", 1)[1].split("```", 1)[0].split())
     backend_permissions = set().union(*ROLE_PERMISSIONS.values())
 
     assert backend_permissions == documented_scopes

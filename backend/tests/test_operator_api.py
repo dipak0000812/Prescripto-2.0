@@ -69,6 +69,9 @@ def test_operator_endpoint_fails_closed_in_production_without_auth0(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("JWT_SECRET", "")
+    monkeypatch.setenv("AUTH0_DOMAIN", "")
+    monkeypatch.setenv("AUTH0_AUDIENCE", "")
     clear_settings_cache()
     app.dependency_overrides.pop(get_current_principal)
 
@@ -80,4 +83,4 @@ def test_operator_endpoint_fails_closed_in_production_without_auth0(
         headers={"Authorization": "Bearer test-token"},
     )
     assert unconfigured.status_code == 503
-    assert unconfigured.json()["detail"] == "Auth0 authentication is not configured"
+    assert unconfigured.json()["detail"] == "Authentication is not configured"

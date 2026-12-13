@@ -49,7 +49,13 @@ def match_providers(
             )
         )
 
-    scored.sort(key=lambda item: item.score, reverse=True)
+    scored.sort(
+        key=lambda item: (
+            item.verification_status == "verified" and item.score >= 70.0,
+            item.score,
+        ),
+        reverse=True,
+    )
     results = scored[:limit]
     for index, result in enumerate(results, start=1):
         result.rank = index

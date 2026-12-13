@@ -303,10 +303,16 @@ class NotificationOutboxRecordORM(Base):
 class UserRecordORM(Base):
     __tablename__ = "users"
 
-    auth0_subject: Mapped[str] = mapped_column(String(255), primary_key=True)
-    email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    auth0_subject: Mapped[str] = mapped_column(
+        String(255),
+        primary_key=True,
+        default=lambda: f"local|{uuid.uuid4()}",
+    )
+    email: Mapped[str | None] = mapped_column(String(320), unique=True, nullable=True, index=True)
     display_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     roles_json: Mapped[list[str]] = mapped_column(JSON, default=list)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )

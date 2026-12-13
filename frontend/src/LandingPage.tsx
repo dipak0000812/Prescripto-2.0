@@ -20,6 +20,7 @@ type LandingPageProps = {
   allowProfileResume: boolean;
   showStaffPortal: boolean;
   showPatientDashboard: boolean;
+  showProviderDashboard: boolean;
   showAdminDashboard: boolean;
   showSignOut: boolean;
   authLoading: boolean;
@@ -193,6 +194,7 @@ function LandingPage({
   allowProfileResume,
   showStaffPortal,
   showPatientDashboard,
+  showProviderDashboard,
   showAdminDashboard,
   showSignOut,
   authLoading,
@@ -333,7 +335,9 @@ function LandingPage({
             <button type="button" className="nav-plain" onClick={onStartCare}>Care Navigator</button>
             <a href="#how-it-works">How It Works</a>
             <a href="#innovation">Capabilities</a>
-            <button type="button" className="nav-plain" onClick={onProviderApply}>For Providers</button>
+            <button type="button" className="nav-plain" onClick={onProviderApply}>
+              {showProviderDashboard ? "Provider Dashboard" : "For Providers"}
+            </button>
             {showStaffPortal ? (
               <button type="button" className="nav-plain" onClick={onStaffPortal}>
                 Staff Operations
