@@ -13,10 +13,18 @@ type LandingPageProps = {
   onRunDemo: () => void;
   onProviderApply: () => void;
   onStaffPortal: () => void;
+  onPatientDashboard: () => void;
+  onAdminDashboard: () => void;
+  onPatientAuthentication: (signUp: boolean) => void;
   onResumeSession: (session: ResumedSession) => void;
   allowProfileResume: boolean;
   showStaffPortal: boolean;
+  showPatientDashboard: boolean;
+  showAdminDashboard: boolean;
   showSignOut: boolean;
+  authLoading: boolean;
+  accountError: string | null;
+  userName: string | null;
   onLogout: () => void;
 };
 
@@ -100,9 +108,9 @@ const innovations = [
     color: "blue",
   },
   {
-    title: "Staff-assisted referrals",
-    description: "Production requests enter staff review; the public demo does not contact providers.",
-    tag: "Manual provider handoff",
+    title: "Consent-led provider contact",
+    description: "Send a consented request to an approved provider or ask Zenkai staff to coordinate.",
+    tag: "Patient chooses the handoff",
     color: "cyan",
   },
 ];
@@ -178,10 +186,18 @@ function LandingPage({
   onRunDemo,
   onProviderApply,
   onStaffPortal,
+  onPatientDashboard,
+  onAdminDashboard,
+  onPatientAuthentication,
   onResumeSession,
   allowProfileResume,
   showStaffPortal,
+  showPatientDashboard,
+  showAdminDashboard,
   showSignOut,
+  authLoading,
+  accountError,
+  userName,
   onLogout,
 }: LandingPageProps) {
   const [scrolled, setScrolled] = useState(false);
@@ -323,17 +339,55 @@ function LandingPage({
                 Staff Operations
               </button>
             ) : null}
-            {showSignOut ? (
-              <button type="button" className="nav-plain" onClick={onLogout}>
-                Sign out
+            {showPatientDashboard ? (
+              <button type="button" className="nav-plain" onClick={onPatientDashboard}>
+                Patient Dashboard
               </button>
             ) : null}
+            {showAdminDashboard ? (
+              <button type="button" className="nav-plain" onClick={onAdminDashboard}>
+                Admin Dashboard
+              </button>
+            ) : null}
+            {authLoading ? (
+              <span role="status">Checking account…</span>
+            ) : showSignOut ? (
+              <>
+                <span>{userName}</span>
+                <button type="button" className="nav-plain" onClick={onLogout}>
+                  Sign out
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="nav-plain"
+                  onClick={() => onPatientAuthentication(false)}
+                >
+                  Log in
+                </button>
+                <button
+                  type="button"
+                  className="nav-plain"
+                  onClick={() => onPatientAuthentication(true)}
+                >
+                  Create account
+                </button>
+              </>
+            )}
           </div>
           <button type="button" className="nav-cta" onClick={onStartCare}>
             Start Care Intake <ArrowIcon />
           </button>
         </div>
       </nav>
+
+      {accountError ? (
+        <p className="landing-account-error" role="alert">
+          Your secure account could not be restored: {accountError}
+        </p>
+      ) : null}
 
       <main id="home">
         <section className="hero-section">
@@ -612,6 +666,9 @@ function LandingPage({
             <button type="button" onClick={onRunDemo}>Guided Demo</button>
             <button type="button" onClick={onProviderApply}>Provider onboarding</button>
             <button type="button" onClick={onStaffPortal}>Staff portal</button>
+            <a href="/privacy">Privacy Policy</a>
+            <a href="/terms">Terms</a>
+            <a href="/contact">Contact / Support</a>
           </div>
           <div className="footer-built">
             <h3>Built With</h3>

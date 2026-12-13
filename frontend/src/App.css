@@ -78,6 +78,22 @@ textarea {
   background: #ea580c;
 }
 
+.workspace-account,
+.contact-verification-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.workspace-account > span {
+  color: #64748b;
+  font-size: 0.85rem;
+}
+
+.contact-verification-actions {
+  flex-wrap: wrap;
+}
+
 .app-shell h1,
 .app-shell h2,
 .app-shell h3 {

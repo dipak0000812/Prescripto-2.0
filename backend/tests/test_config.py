@@ -93,6 +93,7 @@ def test_production_settings_require_private_llm_auth_and_verify() -> None:
     ready = Settings(
         _env_file=None,
         app_env="production",
+        zenkai_deployment_mode="production",
         database_url="postgresql+asyncpg://zenkai:secret@postgres:5432/zenkai",
         auth0_domain="tenant.example.auth0.com",
         auth0_audience="https://api.zenkai.example",
@@ -124,6 +125,7 @@ def test_production_voice_requires_credentials_endpoints_and_number() -> None:
     settings = Settings(
         _env_file=None,
         app_env="production",
+        zenkai_deployment_mode="production",
         database_url="postgresql+asyncpg://zenkai:secret@postgres:5432/zenkai",
         auth0_domain="tenant.example.auth0.com",
         auth0_audience="https://api.zenkai.example",
@@ -157,6 +159,7 @@ def test_production_evaluation_demo_allows_groq_and_seeded_demo_catalogue() -> N
     settings = Settings(
         _env_file=None,
         app_env="production",
+        zenkai_deployment_mode="evaluation",
         database_url="postgresql+psycopg://zenkai:secret@db.example/zenkai",
         auth0_domain="tenant.example.auth0.com",
         auth0_audience="https://api.zenkai.example",
@@ -176,6 +179,7 @@ def test_production_without_demo_still_requires_ollama_and_verify() -> None:
     settings = Settings(
         _env_file=None,
         app_env="production",
+        zenkai_deployment_mode="production",
         database_url="postgresql+psycopg://zenkai:secret@db.example/zenkai",
         auth0_domain="tenant.example.auth0.com",
         auth0_audience="https://api.zenkai.example",
@@ -189,4 +193,33 @@ def test_production_without_demo_still_requires_ollama_and_verify() -> None:
         settings.validate_production_settings()
     assert "LLM_PROVIDER=ollama" in str(error.value)
     assert "TWILIO_VERIFY_SERVICE_SID" in str(error.value)
+    assert not settings.should_seed_demo_providers
+
+
+def test_staging_and_production_cannot_enable_public_demo_mode() -> None:
+    settings = Settings(
+        _env_file=None,
+        app_env="production",
+        zenkai_deployment_mode="staging",
+        public_demo_mode=True,
+    )
+
+    with pytest.raises(ValueError) as error:
+        settings.validate_production_settings()
+
+    assert "PUBLIC_DEMO_MODE=false outside the evaluation deployment" in str(error.value)
+
+
+def test_staging_mode_uses_real_persistence_and_does_not_seed_demo_providers() -> None:
+    settings = Settings(
+        _env_file=None,
+        app_env="staging",
+        zenkai_deployment_mode="staging",
+        public_demo_mode=False,
+        seed_demo_providers=True,
+    )
+
+    assert settings.is_deployed
+    assert settings.is_real_deployment
+    assert settings.secure_cookies
     assert not settings.should_seed_demo_providers

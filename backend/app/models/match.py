@@ -8,6 +8,7 @@ class MatchResult(BaseModel):
     city: str
     state: str
     postal_code: str
+    contact_email: str | None = None
     monthly_min: int
     monthly_max: int
     languages: list[str] = Field(default_factory=list)

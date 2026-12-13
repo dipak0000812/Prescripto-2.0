@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     vite_auth0_client_id: str = ""
     vite_auth0_audience: str = ""
     vite_contact_phone: str = ""
+    vite_support_email: str = ""
+    support_email: str = ""
+    zenkai_deployment_mode: str = Field(
+        default="development",
+        validation_alias=AliasChoices("ZENKAI_DEPLOYMENT_MODE", "DEPLOYMENT_MODE"),
+    )
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     redact_logs: bool = True
     enable_transcript_persistence: bool = True
@@ -82,10 +88,28 @@ class Settings(BaseSettings):
         return bool(self.auth0_domain.strip() and self.auth0_audience.strip())
 
     @property
-    def should_seed_demo_providers(self) -> bool:
-        return self.seed_demo_providers and (
-            self.app_env.strip().lower() != "production" or self.public_demo_mode
+    def is_deployed(self) -> bool:
+        return (
+            self.app_env.strip().lower() in {"production", "staging"}
+            or self.zenkai_deployment_mode.strip().lower()
+            in {"evaluation", "staging", "production"}
         )
+
+    @property
+    def is_real_deployment(self) -> bool:
+        return (
+            self.is_deployed
+            and not self.public_demo_mode
+            and self.zenkai_deployment_mode.strip().lower() != "evaluation"
+        )
+
+    @property
+    def secure_cookies(self) -> bool:
+        return self.is_deployed
+
+    @property
+    def should_seed_demo_providers(self) -> bool:
+        return self.seed_demo_providers and not self.is_real_deployment
 
     @property
     def twilio_verification_configured(self) -> bool:
@@ -107,16 +131,27 @@ class Settings(BaseSettings):
         return True
 
     def validate_production_settings(self) -> None:
-        if self.app_env.strip().lower() != "production":
+        deployment_mode = self.zenkai_deployment_mode.strip().lower()
+        production_like = (
+            self.app_env.strip().lower() in {"production", "staging"}
+            or deployment_mode in {"evaluation", "staging", "production"}
+        )
+        if not production_like:
             return
         missing: list[str] = []
+        if deployment_mode not in {"evaluation", "staging", "production"}:
+            missing.append("ZENKAI_DEPLOYMENT_MODE=evaluation, staging, or production")
+        elif deployment_mode == "evaluation" and not self.public_demo_mode:
+            missing.append("PUBLIC_DEMO_MODE=true for evaluation deployments")
+        elif deployment_mode in {"staging", "production"} and self.public_demo_mode:
+            missing.append("PUBLIC_DEMO_MODE=false outside the evaluation deployment")
         if not self.auth0_configured:
             missing.append("AUTH0_DOMAIN and AUTH0_AUDIENCE")
         if not self.use_alembic:
             missing.append("USE_ALEMBIC=true")
         if not self.database_url.startswith(("postgresql://", "postgresql+")):
             missing.append("PostgreSQL DATABASE_URL")
-        if self.public_demo_mode:
+        if deployment_mode == "evaluation":
             if self.inference_provider.strip().lower() != "groq" or not self.groq_api_key.strip():
                 missing.append("LLM_PROVIDER=groq and GROQ_API_KEY for evaluation demo mode")
             if not self.seed_demo_providers:

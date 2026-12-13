@@ -8,10 +8,13 @@ from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from app.api.accounts import router as accounts_router
+from app.api.admin_dashboard import router as admin_dashboard_router
 from app.api.demo import router as demo_router
 from app.api.family_profiles import router as family_profiles_router
 from app.api.family_profiles import session_router as saved_profile_session_router
 from app.api.family_requests import router as family_requests_router
+from app.api.notifications import router as notifications_router
 from app.api.operator import router as operator_router
 from app.api.provider_referrals import router as provider_referrals_router
 from app.api.providers import admin_router as provider_admin_router
@@ -87,7 +90,7 @@ async def lifespan(app: FastAPI):
     runtime_settings = get_settings()
     runtime_settings.validate_production_settings()
     if (
-        runtime_settings.app_env.strip().lower() == "production"
+        runtime_settings.is_real_deployment
         and runtime_settings.enable_telephony
     ):
         from app.voice.availability import telephony_pipeline_available
@@ -104,7 +107,7 @@ async def lifespan(app: FastAPI):
         db.commit()
     retention_task = None
     notification_task = None
-    if runtime_settings.app_env.strip().lower() == "production":
+    if runtime_settings.is_deployed:
         _delete_expired_sessions()
         retention_task = asyncio.create_task(_session_retention_worker())
     if (
@@ -137,6 +140,9 @@ app.add_middleware(
 
 app.include_router(sessions_router)
 app.include_router(family_requests_router)
+app.include_router(accounts_router)
+app.include_router(notifications_router)
+app.include_router(admin_dashboard_router)
 app.include_router(family_profiles_router)
 app.include_router(saved_profile_session_router)
 app.include_router(demo_router)
@@ -164,6 +170,8 @@ def runtime_config() -> Response:
         "auth0Audience": runtime_settings.vite_auth0_audience
         or runtime_settings.auth0_audience,
         "contactPhone": runtime_settings.vite_contact_phone,
+        "supportEmail": runtime_settings.vite_support_email
+        or runtime_settings.support_email,
         "publicDemo": runtime_settings.public_demo_mode,
     }
     script = "window.__ZENKAI_CONFIG__ = " + json.dumps(config).replace("<", "\\u003c") + ";"

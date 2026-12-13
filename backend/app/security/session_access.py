@@ -43,7 +43,7 @@ def set_session_access_cookie(
         value=token,
         max_age=settings.session_access_ttl_hours * 60 * 60,
         httponly=True,
-        secure=settings.app_env.strip().lower() == "production",
+        secure=settings.secure_cookies,
         samesite="lax",
         path=f"/sessions/{session_id}",
     )

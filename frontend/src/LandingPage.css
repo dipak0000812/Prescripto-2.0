@@ -162,6 +162,17 @@
   font-weight: 500;
 }
 
+.landing-account-error {
+  position: relative;
+  z-index: 3;
+  margin: 12px auto;
+  padding: 10px 16px;
+  width: min(1120px, calc(100% - 32px));
+  border-radius: 12px;
+  color: #9f1239;
+  background: #fff1f2;
+}
+
 .landing-nav-links a,
 .nav-plain {
   padding: 8px 0;

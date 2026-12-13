@@ -10,18 +10,23 @@ from app.config import clear_settings_cache
 from app.db.database import Base, get_db_session
 from app.db.tables import (
     MatchRecordORM,
+    NotificationOutboxRecordORM,
     ProviderApplicationRecordORM,
     ProviderRecordORM,
     ReferralRecordORM,
     SessionRecord,
+    UserRecordORM,
 )
 from app.main import app
+from app.models.intake import IntakeRecord
+from app.models.match import MatchResult
 from app.models.provider import ProviderRecord
 from app.security.auth0 import (
     AuthPrincipal,
     get_current_principal,
     get_family_request_principal,
 )
+from app.services.conversation import _populate_provider_matches
 
 
 @pytest.fixture()
@@ -198,6 +203,78 @@ def _insert_verified_match(session_factory: Callable, session_id: str) -> None:
             )
         )
         db.commit()
+
+
+def test_provider_match_includes_email_only_for_verified_provider(
+    client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    test_client, session_factory = client
+    session_id = test_client.post("/sessions").json()["session_id"]
+    _insert_verified_match(session_factory, session_id)
+    monkeypatch.setattr(
+        "app.services.conversation.match_providers",
+        lambda *_args, **_kwargs: [
+            MatchResult(
+                provider_id="verified-provider",
+                provider_name="Sahyadri Home Nursing",
+                provider_type="home_care",
+                city="Pune",
+                state="Maharashtra",
+                postal_code="411038",
+                monthly_min=18000,
+                monthly_max=50000,
+                languages=["Marathi", "Hindi", "English"],
+                score=0.9,
+                rank=1,
+            ),
+            MatchResult(
+                provider_id="other-verified-provider",
+                provider_name="Other Home Care",
+                provider_type="home_care",
+                city="Pune",
+                state="Maharashtra",
+                postal_code="411038",
+                monthly_min=18000,
+                monthly_max=50000,
+                languages=["Marathi"],
+                score=0.8,
+                rank=2,
+            ),
+        ],
+    )
+
+    with session_factory() as db:
+        session = db.get(SessionRecord, session_id)
+        assert session is not None
+        intake = IntakeRecord.model_validate(session.intake.structured_json)
+        matches, _ = _populate_provider_matches(db, session_id, intake)
+
+    contacts = {match["provider_id"]: match["contact_email"] for match in matches}
+    assert contacts["verified-provider"] == "care@example.in"
+    assert contacts["other-verified-provider"] is None
+
+
+def test_legacy_direct_submission_endpoint_cannot_create_real_demo_referrals(
+    client,
+) -> None:
+    test_client, _session_factory = client
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="auth0|family-test",
+        permissions=frozenset({"read:own_care_requests"}),
+    )
+
+    response = test_client.post(
+        "/family/requests/submit-to-provider",
+        json={
+            "provider_id": "verified-provider",
+            "share_consent": True,
+            "contact_verified": True,
+        },
+    )
+
+    assert response.status_code == 409
+    assert "unavailable in demo and development modes" in response.json()["detail"]
 
 
 def test_production_referral_requires_verified_phone_and_records_staff_handoff(
@@ -412,6 +489,108 @@ def test_production_referral_requires_verified_phone_and_records_staff_handoff(
         "submitted_to_provider",
         "provider_accepted",
     ]
+
+
+@pytest.mark.parametrize("deployment_mode", ["production", "staging"])
+def test_patient_can_submit_a_consent_verified_referral_directly_to_provider(
+    client,
+    monkeypatch: pytest.MonkeyPatch,
+    deployment_mode: str,
+) -> None:
+    test_client, session_factory = client
+    session_id = test_client.post("/sessions").json()["session_id"]
+    _insert_verified_match(session_factory, session_id)
+    with session_factory() as db:
+        db.add(
+            UserRecordORM(
+                auth0_subject="auth0|family-test",
+                email="account-family@example.in",
+                roles_json=["patient"],
+            )
+        )
+        db.commit()
+
+    monkeypatch.setenv("APP_ENV", deployment_mode)
+    monkeypatch.setenv("ZENKAI_DEPLOYMENT_MODE", deployment_mode)
+    monkeypatch.setenv("PUBLIC_DEMO_MODE", "false")
+    monkeypatch.setenv("ENABLE_EMAIL_NOTIFICATIONS", "true")
+    monkeypatch.setenv("RESEND_API_KEY", "re_test_key")
+    monkeypatch.setenv("EMAIL_FROM_ADDRESS", "Zenkai <care@example.in>")
+    monkeypatch.setenv("STAFF_NOTIFICATION_EMAIL", "staff@example.in")
+    monkeypatch.setenv("TWILIO_ACCOUNT_SID", "AC_TEST_ACCOUNT_SID")
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "test-token")
+    monkeypatch.setenv("TWILIO_VERIFY_SERVICE_SID", "VA_TEST_VERIFY_SERVICE_SID")
+    clear_settings_cache()
+
+    class TwilioResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, str]:
+            return {"status": "approved"}
+
+    monkeypatch.setattr(
+        "app.services.contact_verification.httpx.post",
+        lambda *_args, **_kwargs: TwilioResponse(),
+    )
+    assert test_client.post(
+        f"/sessions/{session_id}/select-provider",
+        json={"provider_id": "verified-provider"},
+    ).status_code == 200
+    assert test_client.post(
+        f"/sessions/{session_id}/contact-verification/start"
+    ).status_code == 200
+    assert test_client.post(
+        f"/sessions/{session_id}/contact-verification/check",
+        json={"code": "123456"},
+    ).json()["verified"] is True
+
+    submitted = test_client.post(
+        f"/sessions/{session_id}/confirm-referral",
+        json={"share_consent": True, "send_directly": True},
+    )
+    assert submitted.status_code == 200
+    assert submitted.json()["status"] == "pending_provider_response"
+
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="auth0|provider-test",
+        permissions=frozenset(
+            {
+                "read:provider_referrals",
+                "respond:provider_referrals",
+                "read:notifications",
+            }
+        ),
+    )
+    provider_inbox = test_client.get("/provider/referrals")
+    assert provider_inbox.status_code == 200
+    assert provider_inbox.json()[0]["referral_id"] == submitted.json()["reference_id"]
+    provider_notifications = test_client.get("/notifications")
+    assert provider_notifications.json()["unread_count"] == 1
+
+    accepted = test_client.post(
+        f"/provider/referrals/{submitted.json()['reference_id']}/respond",
+        json={
+            "status": "provider_accepted",
+            "response": "We can support this family's requested care preferences.",
+        },
+    )
+    assert accepted.status_code == 200
+
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="auth0|family-test",
+        permissions=frozenset({"read:own_care_requests", "read:notifications"}),
+    )
+    family_requests = test_client.get("/family/requests")
+    assert family_requests.json()[0]["status"] == "provider_accepted"
+    family_notifications = test_client.get("/notifications")
+    assert family_notifications.json()["unread_count"] == 1
+    with session_factory() as db:
+        recipients = {
+            notification.recipient
+            for notification in db.query(NotificationOutboxRecordORM).all()
+        }
+    assert recipients == {"care@example.in", "account-family@example.in"}
 
 
 def test_evaluation_demo_allows_demo_listing_and_records_mock_referral(

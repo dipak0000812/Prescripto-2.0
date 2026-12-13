@@ -240,6 +240,7 @@ def approve_provider_application(
         notify_provider_application_decision(
             db,
             settings=settings,
+            applicant_subject=application.auth0_subject,
             applicant_email=application.contact_email,
             organization_name=application.organization_name,
             approved=not is_demo,
@@ -278,6 +279,7 @@ def reject_provider_application(
         notify_provider_application_decision(
             db,
             settings=settings,
+            applicant_subject=application.auth0_subject,
             applicant_email=application.contact_email,
             organization_name=application.organization_name,
             approved=False,

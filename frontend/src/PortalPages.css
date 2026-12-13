@@ -81,6 +81,74 @@
   gap: 20px;
 }
 
+.portal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.admin-stat-grid,
+.admin-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 14px;
+  margin-top: 20px;
+}
+
+.admin-stat-grid article {
+  display: grid;
+  gap: 6px;
+  padding: 18px;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #f8fafc;
+}
+
+.admin-stat-grid span {
+  color: #64748b;
+  font-size: 0.85rem;
+}
+
+.admin-stat-grid strong {
+  color: #172033;
+  font-size: 1.6rem;
+}
+
+.admin-chart-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+}
+
+.admin-chart {
+  min-width: 0;
+}
+
+.admin-chart h2 {
+  font-size: 1rem;
+}
+
+.admin-chart-bars {
+  display: flex;
+  height: 150px;
+  align-items: end;
+  gap: 3px;
+  padding: 10px 0;
+  border-bottom: 1px solid #cbd5e1;
+}
+
+.admin-chart-bars span {
+  flex: 1;
+  min-width: 2px;
+  border-radius: 4px 4px 0 0;
+  background: #c2410c;
+}
+
+.admin-chart-range {
+  display: flex;
+  justify-content: space-between;
+  color: #64748b;
+  font-size: 0.75rem;
+}
+
 .portal-card {
   padding: clamp(18px, 3vw, 28px);
   border: 1px solid rgba(148, 163, 184, 0.32);

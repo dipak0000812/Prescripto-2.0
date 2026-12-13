@@ -24,6 +24,7 @@ export type MatchResult = {
   city: string;
   state: string;
   postal_code: string;
+  contact_email?: string | null;
   monthly_min: number;
   monthly_max: number;
   languages: string[];
@@ -205,6 +206,52 @@ export type FamilyCareRequestItem = {
   updated_at: string;
 };
 
+export type AccountSummary = {
+  subject: string;
+  email: string | null;
+  name: string | null;
+  roles: string[];
+  permissions: string[];
+};
+
+export type PatientProfile = {
+  display_name: string;
+  phone: string | null;
+  relationship_to_recipient: string | null;
+  city: string | null;
+  state: string | null;
+  postal_code: string | null;
+};
+
+export type InAppNotification = {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  resource_id: string | null;
+  read_at: string | null;
+  created_at: string;
+};
+
+export type AdminDashboard = {
+  total_users: number;
+  patients: number;
+  providers: number;
+  applications: Record<string, number>;
+  referrals: Record<string, number>;
+  acceptance_rate: number;
+  signups_by_day: { day: string; count: number }[];
+  referrals_by_day: { day: string; count: number }[];
+};
+
+export type AdminUser = {
+  subject: string;
+  email: string | null;
+  name: string | null;
+  role: string;
+  created_at: string;
+};
+
 export type UserProviderRequestRequest = {
   provider_id: string;
   share_consent: boolean;
@@ -253,10 +300,20 @@ async function authorizedFetch(
   } else if (!options.allowAnonymous) {
     throw new Error("Authentication is required for this request.");
   }
-  return fetch(`${API_BASE}${path}`, { ...init, headers });
+  const response = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  if (response.status === 401 && getAccessToken && typeof window !== "undefined") {
+    window.dispatchEvent(new Event("zenkai:auth-expired"));
+  }
+  return response;
 }
 
 async function apiErrorMessage(response: Response, fallback: string): Promise<string> {
+  if (response.status === 401) {
+    return "Your sign-in has expired. Sign in again to continue.";
+  }
+  if (response.status === 403) {
+    return "Your account does not have permission to access this feature.";
+  }
   try {
     const body = (await response.json()) as { detail?: unknown };
     if (typeof body.detail === "string") {
@@ -266,6 +323,166 @@ async function apiErrorMessage(response: Response, fallback: string): Promise<st
     return fallback;
   }
   return fallback;
+}
+
+export async function syncAccount(
+  getAccessToken: GetAccessToken,
+  profile: { email?: string; name?: string },
+): Promise<AccountSummary> {
+  const response = await authorizedFetch("/account/sync", getAccessToken, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(profile),
+  });
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load your account"));
+  }
+  return response.json();
+}
+
+export async function getPatientProfile(
+  getAccessToken: GetAccessToken,
+): Promise<PatientProfile | null> {
+  const response = await authorizedFetch("/account/patient-profile", getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load your patient profile"));
+  }
+  return response.json();
+}
+
+export async function savePatientProfile(
+  profile: PatientProfile,
+  getAccessToken: GetAccessToken,
+): Promise<PatientProfile> {
+  const response = await authorizedFetch("/account/patient-profile", getAccessToken, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(profile),
+  });
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to save your patient profile"));
+  }
+  return response.json();
+}
+
+export async function getNotifications(
+  getAccessToken: GetAccessToken,
+): Promise<{ items: InAppNotification[]; unread_count: number }> {
+  const response = await authorizedFetch("/notifications", getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load notifications"));
+  }
+  return response.json();
+}
+
+export async function streamNotifications(
+  getAccessToken: GetAccessToken,
+  onNotification: (notification: InAppNotification) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const response = await authorizedFetch(
+    "/notifications/stream",
+    getAccessToken,
+    { signal, headers: { Accept: "text/event-stream" } },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to connect to notifications"));
+  }
+  if (!response.body) {
+    throw new Error("The notification stream is not available in this browser");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        return;
+      }
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let eventEnd = buffer.indexOf("\n\n");
+      while (eventEnd >= 0) {
+        const block = buffer.slice(0, eventEnd);
+        buffer = buffer.slice(eventEnd + 2);
+        const eventType = block
+          .split("\n")
+          .find((line) => line.startsWith("event:"))
+          ?.slice("event:".length)
+          .trim();
+        const data = block
+          .split("\n")
+          .find((line) => line.startsWith("data:"))
+          ?.slice("data:".length)
+          .trim();
+        if (eventType === "notification" && data) {
+          const parsed: unknown = JSON.parse(data);
+          if (!isInAppNotification(parsed)) {
+            throw new Error("The notification stream returned an invalid item");
+          }
+          onNotification(parsed);
+        }
+        eventEnd = buffer.indexOf("\n\n");
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function isInAppNotification(value: unknown): value is InAppNotification {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const notification = value as Record<string, unknown>;
+  return (
+    typeof notification.id === "string" &&
+    typeof notification.type === "string" &&
+    typeof notification.title === "string" &&
+    typeof notification.body === "string" &&
+    (typeof notification.resource_id === "string" || notification.resource_id === null) &&
+    (typeof notification.read_at === "string" || notification.read_at === null) &&
+    typeof notification.created_at === "string"
+  );
+}
+
+export async function markNotificationRead(
+  notificationId: string,
+  getAccessToken: GetAccessToken,
+): Promise<InAppNotification> {
+  const response = await authorizedFetch(
+    `/notifications/${encodeURIComponent(notificationId)}/read`,
+    getAccessToken,
+    { method: "PATCH" },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to update notification"));
+  }
+  return response.json();
+}
+
+export async function getAdminDashboard(
+  getAccessToken: GetAccessToken,
+  days = 30,
+): Promise<AdminDashboard> {
+  const response = await authorizedFetch(`/admin/dashboard?days=${days}`, getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load admin analytics"));
+  }
+  return response.json();
+}
+
+export async function getAdminUsers(
+  role: "patient" | "provider" | "provider_applicant",
+  getAccessToken: GetAccessToken,
+): Promise<AdminUser[]> {
+  const query = new URLSearchParams({ role });
+  const response = await authorizedFetch(`/admin/users?${query}`, getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load user list"));
+  }
+  return response.json();
 }
 
 export async function createSession(): Promise<{ session_id: string; greeting: string; state: string }> {
@@ -474,6 +691,7 @@ export async function confirmReferral(
   shareConsent: boolean,
   getAccessToken?: GetAccessToken,
   allowAnonymous = false,
+  sendDirectly = false,
 ): Promise<{ status: string; reference_id: string }> {
   const response = await authorizedFetch(
     `/sessions/${sessionId}/confirm-referral`,
@@ -482,7 +700,10 @@ export async function confirmReferral(
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ share_consent: shareConsent }),
+      body: JSON.stringify({
+        share_consent: shareConsent,
+        send_directly: sendDirectly,
+      }),
     },
     { allowAnonymous },
   );
@@ -648,8 +869,13 @@ export async function getMyProviderApplications(
 
 export async function getAdminProviderApplications(
   getAccessToken: GetAccessToken,
+  status = "pending_review",
 ): Promise<ProviderApplication[]> {
-  const response = await authorizedFetch("/admin/provider-applications", getAccessToken);
+  const query = new URLSearchParams({ status });
+  const response = await authorizedFetch(
+    `/admin/provider-applications?${query}`,
+    getAccessToken,
+  );
   if (!response.ok) {
     throw new Error(await apiErrorMessage(response, "Unable to load provider applications"));
   }

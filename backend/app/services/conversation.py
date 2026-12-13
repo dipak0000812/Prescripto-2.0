@@ -164,29 +164,33 @@ def _populate_provider_matches(
     )
     providers = list_provider_records(
         db,
-        include_demo=(
-            get_settings().app_env != "production" or get_settings().public_demo_mode
-        ),
+        include_demo=not get_settings().is_real_deployment,
     )
-    provider_statuses = {
-        row.id: row.verification_status
-        for row in db.query(ProviderRecordORM).filter_by(is_active=True).all()
-    }
+    active_provider_rows = db.query(ProviderRecordORM).filter_by(is_active=True).all()
+    provider_statuses = {row.id: row.verification_status for row in active_provider_rows}
+    verified_provider_emails = {}
+    for row in active_provider_rows:
+        email = (row.contact_json or {}).get("email")
+        if row.verification_status == "verified" and isinstance(email, str) and email.strip():
+            verified_provider_emails[row.id] = email.strip()
     matches = match_providers(
         intake,
         providers,
         limit=3,
         verification_status_by_id=provider_statuses,
     )
-    matches_data = [match.model_dump() for match in matches]
+    matches_data = []
     for match in matches:
+        match_data = match.model_dump()
+        match_data["contact_email"] = verified_provider_emails.get(match.provider_id)
+        matches_data.append(match_data)
         db.add(
             MatchRecordORM(
                 session_id=session_id,
                 provider_id=match.provider_id,
                 score=match.score,
                 rank=match.rank,
-                explanation_json=match.model_dump(),
+                explanation_json=match_data,
             )
         )
     return matches_data, care_recommendation_data
@@ -581,6 +585,7 @@ def confirm_referral(
     session_id: str,
     *,
     share_consent: bool,
+    send_directly: bool = False,
     contact_verified: bool,
     is_production: bool,
     is_demo: bool,
@@ -638,14 +643,37 @@ def confirm_referral(
                 to_status=referral.status,
                 actor_type="family",
                 actor_id=session_id,
-                notes="Family consented to share the care summary and verified contact details in demo mode.",
+                notes=(
+                    "Family consented to share the care summary and verified contact "
+                    "details in demo mode."
+                ),
+                metadata_json={"share_consent": True, "contact_verified": True},
+            )
+        )
+    elif send_directly:
+        referral.family_auth0_subject = family_subject
+        referral.status = "pending_provider_response"
+        session.status = referral.status
+        db.add(
+            ReferralEventRecordORM(
+                referral_id=referral.id,
+                event="family_submitted_directly",
+                from_status=from_status,
+                to_status=referral.status,
+                actor_type="family",
+                actor_id=session_id,
+                notes=(
+                    "Family consented to share the care summary and verified contact "
+                    "details directly with the selected provider."
+                ),
                 metadata_json={"share_consent": True, "contact_verified": True},
             )
         )
     else:
-        # Production mode: referral goes to staff review
+        # Production mode: preserve staff coordination as the default path.
         referral.family_auth0_subject = family_subject
         referral.status = "pending_operator_review"
+        session.status = referral.status
         db.add(
             ReferralEventRecordORM(
                 referral_id=referral.id,
@@ -658,13 +686,6 @@ def confirm_referral(
                 metadata_json={"share_consent": True, "contact_verified": True},
             )
         )
-        # Enqueue staff notification
-        from app.services.notifications import notify_staff_of_referral
-        try:
-            notify_staff_of_referral(db, settings=get_settings(), referral_id=referral.id)
-        except Exception:
-            # Log but don't fail — notification is non-critical for workflow
-            pass
     db.flush()
     return {
         "session_id": session_id,

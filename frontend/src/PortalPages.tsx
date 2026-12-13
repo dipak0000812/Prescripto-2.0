@@ -3,13 +3,18 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   assignAdminReferral,
   deactivateProvider,
+  getAdminDashboard,
   getAssignableReferralProviders,
   getAdminProviders,
   getAdminProviderApplications,
   getAdminReferrals,
+  getAdminUsers,
+  getFamilyCareRequests,
   getMyProviderApplications,
+  getPatientProfile,
   getProviderReferrals,
   getStaffAccess,
+  savePatientProfile,
   reviewProviderApplication,
   respondToProviderReferral,
   sendAdminReferral,
@@ -17,6 +22,10 @@ import {
   updateAdminReferral,
 } from "./api";
 import type {
+  AdminDashboard,
+  AdminUser,
+  FamilyCareRequestItem,
+  PatientProfile,
   ProviderApplication,
   ProviderApplicationSubmission,
   ProviderListing,
@@ -26,6 +35,7 @@ import type {
 } from "./api";
 import { useAuthSession } from "./authContext";
 import { isPublicDemoMode } from "./demoMode";
+import NotificationBell from "./NotificationBell";
 import "./PortalPages.css";
 
 type PortalPageProps = { onBack: () => void };
@@ -117,6 +127,7 @@ function PortalHeader({
       </div>
       {userName ? (
         <div className="portal-account">
+          <NotificationBell />
           <span>{userName}</span>
           <button type="button" onClick={onLogout}>Sign out</button>
         </div>
@@ -128,11 +139,13 @@ function PortalHeader({
 function SignInPrompt({
   title,
   onLogin,
+  onSignUp,
   configured,
   loading,
 }: {
   title: string;
   onLogin: () => void;
+  onSignUp?: () => void;
   configured: boolean;
   loading: boolean;
 }) {
@@ -146,10 +159,37 @@ function SignInPrompt({
       </p>
       {loading ? <p role="status">Checking your secure sign-in session…</p> : null}
       {!loading && configured ? (
-        <button type="button" className="portal-primary" onClick={onLogin}>
-          Continue with secure sign-in
-        </button>
+        <div className="portal-actions">
+          <button type="button" className="portal-primary" onClick={onLogin}>
+            Log in
+          </button>
+          {onSignUp ? (
+            <button type="button" className="portal-secondary" onClick={onSignUp}>
+              Create account
+            </button>
+          ) : null}
+        </div>
       ) : null}
+    </section>
+  );
+}
+
+function NoAccessPrompt({
+  title,
+  message,
+  onLogin,
+}: {
+  title: string;
+  message: string;
+  onLogin: () => void;
+}) {
+  return (
+    <section className="portal-card portal-signin">
+      <h2>{title}</h2>
+      <p>{message}</p>
+      <button type="button" className="portal-primary" onClick={onLogin}>
+        Sign in with an authorized account
+      </button>
     </section>
   );
 }
@@ -172,7 +212,11 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
   );
 
   useEffect(() => {
-    if (!auth.authenticated) {
+    if (
+      !auth.authenticated ||
+      auth.accountLoading ||
+      !auth.roles.includes("provider_applicant")
+    ) {
       return;
     }
     let active = true;
@@ -197,7 +241,7 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
     return () => {
       active = false;
     };
-  }, [auth.authenticated, auth.getAccessToken, demoMode]);
+  }, [auth.accountLoading, auth.authenticated, auth.getAccessToken, auth.roles, demoMode]);
 
   function updateField(name: keyof typeof initialForm, value: string) {
     setForm((current) => ({ ...current, [name]: value }));
@@ -254,9 +298,18 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
   async function signIn() {
     setError(null);
     try {
-      await auth.loginWithPopup();
+      await auth.login({ role: "provider_applicant" });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to sign in");
+    }
+  }
+
+  async function signUp() {
+    setError(null);
+    try {
+      await auth.login({ role: "provider_applicant", screenHint: "signup" });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to start sign-up");
     }
   }
 
@@ -308,12 +361,13 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
         onLogout={auth.logout}
       />
       <main className="portal-content">
-        {!auth.authenticated ? (
+        {!auth.authenticated || !auth.roles.includes("provider_applicant") ? (
           <SignInPrompt
-            title="Provider account sign-in"
+            title={auth.authenticated ? "Provider access required" : "Provider account"}
             onLogin={() => void signIn()}
+            onSignUp={() => void signUp()}
             configured={auth.configured}
-            loading={auth.loading}
+            loading={auth.loading || auth.accountLoading}
           />
         ) : (
           <>
@@ -555,6 +609,7 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
                     </div>
                   </>
                 )}
+                {auth.accountError ? <p className="portal-error" role="alert">{auth.accountError}</p> : null}
               </section>
             ) : null}
           </>
@@ -618,7 +673,7 @@ export function StaffPortalPage({ onBack }: PortalPageProps) {
   async function signIn() {
     setError(null);
     try {
-      await auth.loginWithPopup();
+      await auth.login();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to sign in");
     }
@@ -995,6 +1050,494 @@ export function StaffPortalPage({ onBack }: PortalPageProps) {
             ) : null}
           </>
         )}
+        {loading ? <p className="portal-loading" role="status">Loading…</p> : null}
+        {error ? <p className="portal-error" role="alert">{error}</p> : null}
+      </main>
+    </div>
+  );
+}
+
+const emptyPatientProfile: PatientProfile = {
+  display_name: "",
+  phone: null,
+  relationship_to_recipient: null,
+  city: null,
+  state: null,
+  postal_code: null,
+};
+
+export function PatientDashboardPage({ onBack }: PortalPageProps) {
+  const auth = useAuthSession();
+  const [profile, setProfile] = useState<PatientProfile>(emptyPatientProfile);
+  const [hasProfile, setHasProfile] = useState(false);
+  const [requests, setRequests] = useState<FamilyCareRequestItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [savedProfile, careRequests] = await Promise.all([
+        getPatientProfile(auth.getAccessToken),
+        getFamilyCareRequests(auth.getAccessToken),
+      ]);
+      setProfile(savedProfile ?? emptyPatientProfile);
+      setHasProfile(savedProfile !== null);
+      setRequests(careRequests);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to load your patient dashboard");
+    } finally {
+      setLoading(false);
+    }
+  }, [auth.getAccessToken]);
+
+  useEffect(() => {
+    if (
+      !auth.authenticated ||
+      auth.accountLoading ||
+      !auth.roles.includes("patient")
+    ) {
+      return;
+    }
+    void refresh();
+  }, [auth.accountLoading, auth.authenticated, auth.roles, refresh]);
+
+  function updateProfile<K extends keyof PatientProfile>(
+    key: K,
+    value: PatientProfile[K],
+  ) {
+    setProfile((current) => ({ ...current, [key]: value }));
+  }
+
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLoading(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const saved = await savePatientProfile(profile, auth.getAccessToken);
+      setProfile(saved);
+      setHasProfile(true);
+      setNotice("Your patient profile was saved securely.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to save your profile");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function signIn(role: "patient", screenHint?: "signup") {
+    await auth.login({ role, screenHint, forcePrompt: auth.authenticated });
+  }
+
+  return (
+    <div className="portal-shell">
+      <PortalHeader
+        title="Your care dashboard"
+        description="Manage your contact profile and follow the status of your care requests."
+        onBack={onBack}
+        userName={auth.userName}
+        onLogout={auth.logout}
+      />
+      <main className="portal-content">
+        {!auth.authenticated ? (
+          <SignInPrompt
+            title="Patient account"
+            onLogin={() => void signIn("patient")}
+            onSignUp={() => void signIn("patient", "signup")}
+            configured={auth.configured}
+            loading={auth.loading}
+          />
+        ) : auth.accountLoading ? (
+          <p role="status">Restoring your secure account…</p>
+        ) : !auth.roles.includes("patient") ? (
+          <NoAccessPrompt
+            title="Patient access required"
+            message="This account does not have a patient role. Sign in or create a patient account to manage your profile and care requests."
+            onLogin={() => void signIn("patient")}
+          />
+        ) : (
+          <>
+            <section className="portal-card">
+              <div className="portal-card-heading">
+                <div>
+                  <p className="portal-kicker">PATIENT PROFILE</p>
+                  <h2>{hasProfile ? "Edit your profile" : "Complete your profile"}</h2>
+                </div>
+                <button type="button" className="portal-secondary" onClick={() => void refresh()} disabled={loading}>
+                  Refresh
+                </button>
+              </div>
+              <form className="portal-form" onSubmit={(event) => void saveProfile(event)}>
+                <label>
+                  Your name
+                  <input
+                    required
+                    minLength={2}
+                    maxLength={150}
+                    value={profile.display_name}
+                    onChange={(event) => updateProfile("display_name", event.target.value)}
+                  />
+                </label>
+                <label>
+                  Mobile phone
+                  <input
+                    type="tel"
+                    value={profile.phone ?? ""}
+                    onChange={(event) => updateProfile("phone", event.target.value || null)}
+                  />
+                </label>
+                <label>
+                  Relationship to the care recipient
+                  <input
+                    value={profile.relationship_to_recipient ?? ""}
+                    onChange={(event) =>
+                      updateProfile("relationship_to_recipient", event.target.value || null)
+                    }
+                  />
+                </label>
+                <label>
+                  City
+                  <input
+                    value={profile.city ?? ""}
+                    onChange={(event) => updateProfile("city", event.target.value || null)}
+                  />
+                </label>
+                <label>
+                  State
+                  <input
+                    value={profile.state ?? ""}
+                    onChange={(event) => updateProfile("state", event.target.value || null)}
+                  />
+                </label>
+                <label>
+                  PIN code
+                  <input
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={profile.postal_code ?? ""}
+                    onChange={(event) =>
+                      updateProfile("postal_code", event.target.value || null)
+                    }
+                  />
+                </label>
+                <button type="submit" className="portal-primary" disabled={loading}>
+                  Save profile
+                </button>
+              </form>
+            </section>
+
+            <section className="portal-card">
+              <div className="portal-card-heading">
+                <div>
+                  <p className="portal-kicker">CARE REQUESTS</p>
+                  <h2>Your request history</h2>
+                </div>
+                <button type="button" className="portal-secondary" onClick={() => void refresh()} disabled={loading}>
+                  Refresh requests
+                </button>
+              </div>
+              {requests.length === 0 ? (
+                <p className="portal-empty">No care requests are associated with your account yet.</p>
+              ) : (
+                <div className="portal-application-list">
+                  {requests.map((request) => (
+                    <article className="review-card" key={request.reference_id}>
+                      <h3>{request.provider_name ?? "Selected provider"}</h3>
+                      <p>
+                        {request.status.replaceAll("_", " ")} · Reference {request.reference_id}
+                      </p>
+                      <time dateTime={request.updated_at}>
+                        Updated {new Date(request.updated_at).toLocaleString()}
+                      </time>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          </>
+        )}
+        {auth.accountError ? <p className="portal-error" role="alert">{auth.accountError}</p> : null}
+        {loading ? <p className="portal-loading" role="status">Loading…</p> : null}
+        {notice ? <p className="portal-notice" role="status">{notice}</p> : null}
+        {error ? <p className="portal-error" role="alert">{error}</p> : null}
+      </main>
+    </div>
+  );
+}
+
+const adminReferralStatuses = [
+  "all",
+  "pending_operator_review",
+  "contacted_provider",
+  "provider_assigned",
+  "submitted_to_provider",
+  "pending_provider_response",
+  "provider_accepted",
+  "provider_declined",
+  "completed",
+  "cancelled",
+];
+
+function DailyChart({
+  title,
+  values,
+}: {
+  title: string;
+  values: { day: string; count: number }[];
+}) {
+  const maximum = Math.max(1, ...values.map((item) => item.count));
+  return (
+    <section className="portal-card admin-chart">
+      <h2>{title}</h2>
+      <div className="admin-chart-bars" role="img" aria-label={title}>
+        {values.map((item) => (
+          <span
+            key={item.day}
+            title={`${item.day}: ${item.count}`}
+            aria-label={`${item.day}: ${item.count}`}
+            style={{ height: `${Math.max(3, (item.count / maximum) * 100)}%` }}
+          />
+        ))}
+      </div>
+      <div className="admin-chart-range">
+        <span>{values[0]?.day}</span>
+        <span>{values[values.length - 1]?.day}</span>
+      </div>
+    </section>
+  );
+}
+
+export function AdminDashboardPage({ onBack }: PortalPageProps) {
+  const auth = useAuthSession();
+  const [days, setDays] = useState(30);
+  const [referralFilter, setReferralFilter] = useState("all");
+  const [dashboard, setDashboard] = useState<AdminDashboard | null>(null);
+  const [applications, setApplications] = useState<ProviderApplication[]>([]);
+  const [referrals, setReferrals] = useState<ReferralQueueItem[]>([]);
+  const [patients, setPatients] = useState<AdminUser[]>([]);
+  const [providers, setProviders] = useState<AdminUser[]>([]);
+  const [listings, setListings] = useState<ProviderListing[]>([]);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadDashboard = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const results = await Promise.all([
+        getAdminDashboard(auth.getAccessToken, days),
+        Promise.all(
+          ["pending_review", "approved", "rejected"].map((status) =>
+            getAdminProviderApplications(auth.getAccessToken, status),
+          ),
+        ),
+        getAdminReferrals(referralFilter, auth.getAccessToken),
+        getAdminUsers("patient", auth.getAccessToken),
+        getAdminUsers("provider", auth.getAccessToken),
+        getAdminProviders(auth.getAccessToken),
+      ]);
+      setDashboard(results[0]);
+      setApplications(results[1].flat());
+      setReferrals(results[2]);
+      setPatients(results[3]);
+      setProviders(results[4]);
+      setListings(results[5]);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to load admin dashboard");
+    } finally {
+      setLoading(false);
+    }
+  }, [auth.getAccessToken, days, referralFilter]);
+
+  useEffect(() => {
+    if (
+      auth.authenticated &&
+      !auth.accountLoading &&
+      auth.permissions.includes("view:admin_dashboard")
+    ) {
+      void loadDashboard();
+    }
+  }, [auth.accountLoading, auth.authenticated, auth.permissions, loadDashboard]);
+
+  async function review(application: ProviderApplication, action: "approve" | "reject") {
+    const note = notes[application.id]?.trim() ?? "";
+    if (note.length < (action === "approve" ? 20 : 10)) {
+      setError(action === "approve"
+        ? "Add at least 20 characters describing the credential verification."
+        : "Add at least 10 characters explaining the rejection.");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      await reviewProviderApplication(application.id, action, note, auth.getAccessToken);
+      await loadDashboard();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to review this application");
+      setLoading(false);
+    }
+  }
+
+  async function signIn() {
+    await auth.login({ forcePrompt: auth.authenticated });
+  }
+
+  return (
+    <div className="portal-shell">
+      <PortalHeader
+        title="Admin dashboard"
+        description="Review users, provider applications, referrals, and 30-day service analytics."
+        onBack={onBack}
+        userName={auth.userName}
+        onLogout={auth.logout}
+      />
+      <main className="portal-content">
+        {!auth.authenticated ? (
+          <SignInPrompt
+            title="Administrator sign-in"
+            onLogin={() => void signIn()}
+            configured={auth.configured}
+            loading={auth.loading}
+          />
+        ) : auth.accountLoading ? (
+          <p role="status">Restoring your secure account…</p>
+        ) : !auth.permissions.includes("view:admin_dashboard") ? (
+          <NoAccessPrompt
+            title="Administrator access required"
+            message="Admin permissions are assigned by an Auth0 administrator and checked by the backend. This account does not have dashboard access."
+            onLogin={() => void signIn()}
+          />
+        ) : (
+          <>
+            <section className="portal-card">
+              <div className="portal-card-heading">
+                <div>
+                  <p className="portal-kicker">OVERVIEW</p>
+                  <h2>Platform activity</h2>
+                </div>
+                <label>
+                  Analytics range
+                  <select value={days} onChange={(event) => setDays(Number(event.target.value))}>
+                    <option value={7}>7 days</option>
+                    <option value={30}>30 days</option>
+                    <option value={90}>90 days</option>
+                  </select>
+                </label>
+                <button type="button" className="portal-secondary" onClick={() => void loadDashboard()} disabled={loading}>
+                  Refresh dashboard
+                </button>
+              </div>
+              {dashboard ? (
+                <div className="admin-stat-grid">
+                  <article><span>Total users</span><strong>{dashboard.total_users}</strong></article>
+                  <article><span>Patients</span><strong>{dashboard.patients}</strong></article>
+                  <article><span>Approved providers</span><strong>{dashboard.providers}</strong></article>
+                  <article><span>Provider acceptance</span><strong>{dashboard.acceptance_rate}%</strong></article>
+                </div>
+              ) : null}
+            </section>
+            {dashboard ? (
+              <div className="admin-chart-grid">
+                <DailyChart title="Signups per day" values={dashboard.signups_by_day} />
+                <DailyChart title="Referrals per day" values={dashboard.referrals_by_day} />
+              </div>
+            ) : null}
+
+            <section className="portal-card">
+              <div className="portal-card-heading">
+                <h2>Provider applications</h2>
+                <span>
+                  Pending {dashboard?.applications.pending_review ?? 0} · Approved {dashboard?.applications.approved ?? 0} · Rejected {dashboard?.applications.rejected ?? 0}
+                </span>
+              </div>
+              {applications.length === 0 ? <p className="portal-empty">No applications have been submitted.</p> : null}
+              <div className="portal-application-list">
+                {applications.map((application) => (
+                  <article className="review-card" key={application.id}>
+                    <div className="review-card-heading">
+                      <h3>{application.organization_name}</h3>
+                      <span className={`status-tag status-${application.status}`}>
+                        {application.status.replaceAll("_", " ")}
+                      </span>
+                    </div>
+                    <p>{application.contact_name} · {application.contact_email} · {application.license_number}</p>
+                    {application.status === "pending_review" ? (
+                      <>
+                        <label className="review-note">
+                          Review decision notes
+                          <textarea
+                            rows={3}
+                            value={notes[application.id] ?? ""}
+                            onChange={(event) =>
+                              setNotes((current) => ({ ...current, [application.id]: event.target.value }))
+                            }
+                          />
+                        </label>
+                        <div className="review-actions">
+                          <button type="button" className="portal-primary" disabled={loading} onClick={() => void review(application, "approve")}>
+                            Approve
+                          </button>
+                          <button type="button" className="portal-danger" disabled={loading} onClick={() => void review(application, "reject")}>
+                            Reject
+                          </button>
+                        </div>
+                      </>
+                    ) : null}
+                  </article>
+                ))}
+              </div>
+            </section>
+
+            <section className="portal-card">
+              <div className="portal-card-heading">
+                <h2>Referrals</h2>
+                <label>
+                  Status filter
+                  <select value={referralFilter} onChange={(event) => setReferralFilter(event.target.value)}>
+                    {adminReferralStatuses.map((status) => (
+                      <option key={status} value={status}>{status.replaceAll("_", " ")}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {referrals.length === 0 ? <p className="portal-empty">No referrals match this filter.</p> : null}
+              <div className="portal-application-list">
+                {referrals.map((referral) => (
+                  <article className="review-card" key={referral.referral_id}>
+                    <h3>{referral.family.name || "Family"} → {referral.provider.name}</h3>
+                    <p>{referral.status.replaceAll("_", " ")} · {referral.referral_id}</p>
+                    <p>{referral.care_summary.city || "Location not provided"} · {referral.care_summary.care_types.join(", ")}</p>
+                  </article>
+                ))}
+              </div>
+            </section>
+
+            <section className="portal-card">
+              <h2>Patients</h2>
+              {patients.length === 0 ? <p className="portal-empty">No patient accounts synced yet.</p> : null}
+              {patients.map((patient) => (
+                <p key={patient.subject}>{patient.name || patient.subject} · {patient.email || "No email"} · {new Date(patient.created_at).toLocaleDateString()}</p>
+              ))}
+            </section>
+
+            <section className="portal-card">
+              <h2>Approved provider accounts</h2>
+              {providers.length === 0 ? <p className="portal-empty">No approved provider accounts yet.</p> : null}
+              {providers.map((provider) => (
+                <p key={provider.subject}>{provider.name || provider.subject} · {provider.email || "No email"}</p>
+              ))}
+              <h3>Provider listings</h3>
+              {listings.map((provider) => (
+                <p key={provider.id}>{provider.name} · {provider.city}, {provider.state} · {provider.verification_status}</p>
+              ))}
+            </section>
+          </>
+        )}
+        {auth.accountError ? <p className="portal-error" role="alert">{auth.accountError}</p> : null}
         {loading ? <p className="portal-loading" role="status">Loading…</p> : null}
         {error ? <p className="portal-error" role="alert">{error}</p> : null}
       </main>

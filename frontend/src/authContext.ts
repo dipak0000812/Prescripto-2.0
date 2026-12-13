@@ -7,10 +7,20 @@ export type AuthSession = {
   loading: boolean;
   authenticated: boolean;
   userName: string | null;
+  roles: string[];
+  permissions: string[];
+  accountLoading: boolean;
+  accountError: string | null;
   getAccessToken: GetAccessToken;
-  login: () => void;
-  loginWithPopup: () => Promise<void>;
+  login: (options?: AuthLoginOptions) => Promise<void>;
   logout: () => void;
+};
+
+export type AuthLoginOptions = {
+  role?: "patient" | "provider_applicant";
+  screenHint?: "signup";
+  forcePrompt?: boolean;
+  returnTo?: string;
 };
 
 const noAccessToken: GetAccessToken = async () => null;
@@ -19,9 +29,12 @@ export const unconfiguredAuthSession: AuthSession = {
   loading: false,
   authenticated: false,
   userName: null,
+  roles: [],
+  permissions: [],
+  accountLoading: false,
+  accountError: null,
   getAccessToken: noAccessToken,
-  login: () => undefined,
-  loginWithPopup: async () => undefined,
+  login: async () => undefined,
   logout: () => undefined,
 };
 

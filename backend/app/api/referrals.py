@@ -176,10 +176,12 @@ def list_referrals(
     status: str = Query(default="pending_operator_review"),
 ) -> list[ReferralQueueItem]:
     if status not in {
+        "all",
         "pending_operator_review",
         "contacted_provider",
         "provider_assigned",
         "submitted_to_provider",
+        "pending_provider_response",
         "provider_accepted",
         "provider_declined",
         "completed",
@@ -187,16 +189,13 @@ def list_referrals(
     }:
         raise HTTPException(status_code=422, detail="Invalid referral status")
 
-    referrals = (
-        db.query(ReferralRecordORM)
-        .filter_by(status=status)
-        .filter(
+    query = db.query(ReferralRecordORM).filter(
             ReferralRecordORM.contact_verified_at.is_not(None),
             ReferralRecordORM.share_consent_at.is_not(None),
         )
-        .order_by(ReferralRecordORM.created_at.asc())
-        .all()
-    )
+    if status != "all":
+        query = query.filter_by(status=status)
+    referrals = query.order_by(ReferralRecordORM.created_at.asc()).all()
     results: list[ReferralQueueItem] = []
     for referral in referrals:
         try:

@@ -1,0 +1,69 @@
+.notification-bell {
+  position: relative;
+}
+
+.notification-bell > button {
+  padding: 8px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  color: #334155;
+  background: #fff;
+  cursor: pointer;
+  font: inherit;
+}
+
+.notification-bell > button span {
+  display: inline-grid;
+  min-width: 20px;
+  min-height: 20px;
+  place-items: center;
+  margin-left: 4px;
+  border-radius: 999px;
+  color: #fff;
+  background: #c2410c;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.notification-panel {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 8px);
+  right: 0;
+  display: grid;
+  width: min(360px, calc(100vw - 32px));
+  max-height: 420px;
+  gap: 8px;
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid #cbd5e1;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.16);
+}
+
+.notification-panel h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.notification-item {
+  display: grid;
+  gap: 4px;
+  padding: 10px;
+  border: 0;
+  border-radius: 10px;
+  color: #334155;
+  background: #f8fafc;
+  cursor: pointer;
+  text-align: left;
+}
+
+.notification-item.is-unread {
+  background: #fff7ed;
+}
+
+.notification-item time {
+  color: #64748b;
+  font-size: 0.75rem;
+}

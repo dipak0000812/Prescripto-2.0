@@ -50,8 +50,11 @@ def test_all_alembic_migrations_upgrade_clean_sqlite_database(tmp_path, monkeypa
             "family_profile_verifications",
             "family_profile_resume_tokens",
             "notification_outbox",
+            "users",
+            "patient_profiles",
+            "in_app_notifications",
         } <= tables
         assert "family_auth0_subject" in referral_columns
-        assert revision == "c2f7a10d4b8e"
+        assert revision == "e8f4a19c2d6b"
     finally:
         clear_settings_cache()

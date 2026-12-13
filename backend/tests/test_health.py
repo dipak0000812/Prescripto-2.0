@@ -37,6 +37,7 @@ def test_runtime_config_exposes_only_public_frontend_settings(
             "auth0Audience": "https://api.example",
             "contactPhone": "+912012345678",
             "publicDemo": True,
+            "supportEmail": "",
         }
         assert "must-not-be-exposed" not in response.text
     finally:

@@ -15,6 +15,7 @@ from app.db.tables import (
     ReferralEventRecordORM,
     ReferralRecordORM,
     SessionRecord,
+    UserRecordORM,
 )
 from app.models.intake import IntakeRecord
 from app.security.auth0 import (
@@ -25,6 +26,7 @@ from app.security.auth0 import (
 )
 from app.services.notifications import (
     NotificationDeliveryError,
+    create_in_app_notification,
     notify_family_of_provider_response,
 )
 
@@ -180,6 +182,7 @@ def respond_to_provider_referral(
     referral_id: str,
     payload: ProviderReferralResponseRequest,
     db: DbSession,
+    settings: SettingsDep,
     provider: Annotated[
         AuthPrincipal,
         Depends(require_permission(RESPOND_TO_PROVIDER_REFERRALS)),
@@ -213,21 +216,42 @@ def respond_to_provider_referral(
     # Send notification to family about provider response
     try:
         session = db.get(SessionRecord, referral.session_id)
-        intake = IntakeRecord.model_validate(session.intake.structured_json if session.intake else {})
+        intake = IntakeRecord.model_validate(
+            session.intake.structured_json if session.intake else {}
+        )
         provider_record = db.get(ProviderRecordORM, referral.provider_id)
-        provider_email = provider_record.contact_json.get("email") if provider_record.contact_json else None
+        if provider_record is None:
+            raise HTTPException(status_code=409, detail="Provider profile is unavailable")
 
-        if provider_email and intake.caller.email:
+        response_text = "accepted" if payload.status == "provider_accepted" else "declined"
+        if referral.family_auth0_subject:
+            create_in_app_notification(
+                db,
+                recipient_subject=referral.family_auth0_subject,
+                notification_type="provider_response",
+                title=f"Your care request was {response_text}",
+                body=f"{provider_record.name} {response_text} your care request.",
+                resource_id=referral.id,
+            )
+        family_email = intake.caller.email
+        if not family_email and referral.family_auth0_subject:
+            family_user = (
+                db.query(UserRecordORM)
+                .filter_by(auth0_subject=referral.family_auth0_subject)
+                .one_or_none()
+            )
+            family_email = family_user.email if family_user is not None else None
+        if family_email:
             notify_family_of_provider_response(
                 db,
                 settings=settings,
-                family_email=intake.caller.email,
+                family_email=family_email,
                 referral_id=referral.id,
                 provider_name=provider_record.name,
                 status=payload.status,
                 response=payload.response.strip(),
             )
-    except Exception as exc:
+    except NotificationDeliveryError as exc:
         # Log but don't fail the request
         logger.warning("Failed to queue family notification", extra={"error": str(exc)})
 

@@ -4,6 +4,7 @@ export type ZenkaiRuntimeConfig = {
   auth0ClientId?: string;
   auth0Audience?: string;
   contactPhone?: string;
+  supportEmail?: string;
   publicDemo?: boolean;
 };
 

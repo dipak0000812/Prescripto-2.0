@@ -6,7 +6,11 @@ from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.db.tables import NotificationOutboxRecordORM
+from app.db.tables import (
+    InAppNotificationRecordORM,
+    NotificationOutboxRecordORM,
+    UserRecordORM,
+)
 
 RESEND_API_URL = "https://api.resend.com/emails"
 MAX_DELIVERY_ATTEMPTS = 5
@@ -15,6 +19,47 @@ logger = logging.getLogger(__name__)
 
 class NotificationDeliveryError(Exception):
     pass
+
+
+def create_in_app_notification(
+    db: Session,
+    *,
+    recipient_subject: str,
+    notification_type: str,
+    title: str,
+    body: str,
+    resource_id: str | None = None,
+) -> None:
+    db.add(
+        InAppNotificationRecordORM(
+            recipient_subject=recipient_subject,
+            notification_type=notification_type,
+            title=title,
+            body=body,
+            resource_id=resource_id,
+        )
+    )
+
+
+def notify_users_with_roles(
+    db: Session,
+    *,
+    roles: set[str],
+    notification_type: str,
+    title: str,
+    body: str,
+    resource_id: str | None = None,
+) -> None:
+    for user in db.query(UserRecordORM).all():
+        if roles.intersection(user.roles_json or []):
+            create_in_app_notification(
+                db,
+                recipient_subject=user.auth0_subject,
+                notification_type=notification_type,
+                title=title,
+                body=body,
+                resource_id=resource_id,
+            )
 
 
 def enqueue_notification(
@@ -163,6 +208,14 @@ def notify_new_provider_application(
     organization_name: str,
     application_id: str,
 ) -> None:
+    notify_users_with_roles(
+        db,
+        roles={"staff", "admin"},
+        notification_type="provider_application_submitted",
+        title="New provider application",
+        body=f"{organization_name} submitted a provider application for review.",
+        resource_id=application_id,
+    )
     enqueue_notification(
         db,
         settings=settings,
@@ -192,11 +245,19 @@ def notify_provider_application_decision(
     db: Session,
     *,
     settings: Settings,
+    applicant_subject: str,
     applicant_email: str,
     organization_name: str,
     approved: bool,
 ) -> None:
     decision = "approved" if approved else "not approved"
+    create_in_app_notification(
+        db,
+        recipient_subject=applicant_subject,
+        notification_type="provider_application_decision",
+        title=f"Provider application {decision}",
+        body=f"The review decision for {organization_name} is: {decision}.",
+    )
     enqueue_notification(
         db,
         settings=settings,

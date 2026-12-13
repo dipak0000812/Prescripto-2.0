@@ -33,6 +33,7 @@ class ContactVerificationCodeRequest(BaseModel):
 
 class ConfirmReferralRequest(BaseModel):
     share_consent: bool
+    send_directly: bool = False
 
 
 class ReferralStatusUpdateRequest(BaseModel):

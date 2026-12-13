@@ -6,9 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.api.schemas import UserProviderRequestRequest, UserProviderRequestResponse
 from app.config import Settings, get_settings
 from app.db.database import get_db_session
 from app.db.tables import (
+    ProviderApplicationRecordORM,
     ProviderRecordORM,
     ReferralEventRecordORM,
     ReferralRecordORM,
@@ -21,9 +23,9 @@ from app.security.auth0 import (
     AuthPrincipal,
     require_permission,
 )
-from app.api.schemas import UserProviderRequestRequest, UserProviderRequestResponse
 from app.services.notifications import (
     NotificationDeliveryError,
+    create_in_app_notification,
     notify_provider_of_new_request,
 )
 
@@ -140,6 +142,12 @@ def submit_user_provider_request(
     and wants to submit a service request. The request goes directly to
     the provider's dashboard with status pending_provider_response.
     """
+    if not settings.is_real_deployment:
+        raise HTTPException(
+            status_code=409,
+            detail="Real provider referrals are unavailable in demo and development modes",
+        )
+
     # Verify the user has a pending referral for this provider
     referral = (
         db.query(ReferralRecordORM)
@@ -154,7 +162,16 @@ def submit_user_provider_request(
     if referral is None:
         raise HTTPException(
             status_code=400,
-            detail="No pending referral found for this provider. Complete the referral workflow first.",
+            detail=(
+                "No pending referral found for this provider. "
+                "Complete the referral workflow first."
+            ),
+        )
+
+    if referral.share_consent_at is None or referral.contact_verified_at is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Stored provider-sharing consent and phone verification are required",
         )
 
     # Verify consent and contact verification
@@ -174,8 +191,11 @@ def submit_user_provider_request(
     provider = db.get(ProviderRecordORM, referral.provider_id)
     if provider is None:
         raise HTTPException(status_code=404, detail="Provider not found")
-    if not provider.is_active:
-        raise HTTPException(status_code=400, detail="Provider is no longer active")
+    if not provider.is_active or provider.verification_status != "verified":
+        raise HTTPException(
+            status_code=400,
+            detail="Provider is no longer active and verified",
+        )
 
     now = datetime.now(UTC)
 
@@ -192,8 +212,14 @@ def submit_user_provider_request(
             to_status=referral.status,
             actor_type="family",
             actor_id=family.subject,
-            notes="Family consented to share care summary and contact details with selected provider.",
-            metadata_json={"share_consent": payload.share_consent, "contact_verified": payload.contact_verified},
+            notes=(
+                "Family consented to share care summary and contact details with "
+                "selected provider."
+            ),
+            metadata_json={
+                "share_consent": payload.share_consent,
+                "contact_verified": payload.contact_verified,
+            },
         )
     )
     db.flush()
@@ -201,7 +227,9 @@ def submit_user_provider_request(
     # Send notification to provider about new request
     try:
         session = db.get(SessionRecord, referral.session_id)
-        intake = IntakeRecord.model_validate(session.intake.structured_json if session.intake else {})
+        intake = IntakeRecord.model_validate(
+            session.intake.structured_json if session.intake else {}
+        )
         care_summary = (
             f"Age: {intake.care_recipient.age or 'Not provided'}, "
             f"Care types: {', '.join(intake.care_needs.requested_care_types) or 'Not specified'}, "
@@ -210,6 +238,23 @@ def submit_user_provider_request(
         )
         family_name = intake.caller.name
 
+        provider_application = (
+            db.query(ProviderApplicationRecordORM)
+            .filter_by(provider_id=provider.id, status="approved")
+            .first()
+        )
+        if provider_application is not None:
+            create_in_app_notification(
+                db,
+                recipient_subject=provider_application.auth0_subject,
+                notification_type="new_provider_referral",
+                title="New patient care request",
+                body=(
+                    "A family submitted a consented, contact-verified request to "
+                    "your organization."
+                ),
+                resource_id=referral.id,
+            )
         if provider.contact_json and provider.contact_json.get("email"):
             notify_provider_of_new_request(
                 db,
@@ -220,7 +265,7 @@ def submit_user_provider_request(
                 family_name=family_name,
                 care_summary=care_summary,
             )
-    except Exception as exc:
+    except NotificationDeliveryError as exc:
         logger.warning("Failed to queue provider notification", extra={"error": str(exc)})
 
     # Return the request item

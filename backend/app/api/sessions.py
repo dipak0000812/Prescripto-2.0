@@ -21,6 +21,8 @@ from app.db.tables import (
     CareRecommendationRecordORM,
     MatchRecordORM,
     MessageRecord,
+    ProviderApplicationRecordORM,
+    ProviderRecordORM,
     ReferralRecordORM,
     SessionRecord,
 )
@@ -48,7 +50,12 @@ from app.services.conversation import (
     stream_user_message_tokens,
 )
 from app.services.demo_limits import enforce_demo_session_message_cap
-from app.services.notifications import NotificationDeliveryError, notify_staff_of_referral
+from app.services.notifications import (
+    NotificationDeliveryError,
+    create_in_app_notification,
+    notify_provider_of_new_request,
+    notify_staff_of_referral,
+)
 from app.services.provider_loader import load_providers_from_seed
 from app.services.response_generation import finalize_assistant_reply
 
@@ -228,10 +235,7 @@ def choose_provider(
             db,
             session_id,
             payload.provider_id,
-            allow_demo=(
-                settings.app_env.strip().lower() != "production"
-                or settings.public_demo_mode
-            ),
+            allow_demo=not settings.is_real_deployment,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -346,16 +350,33 @@ def submit_referral(
     session: SessionAccessDep,
     family_principal: FamilyRequestPrincipalDep,
 ) -> dict:
+    is_production = settings.is_real_deployment
+    provider_application = None
+    if payload.send_directly and is_production:
+        selected_referral = (
+            db.query(ReferralRecordORM).filter_by(session_id=session_id).one_or_none()
+        )
+        if selected_referral is None:
+            raise HTTPException(status_code=400, detail="No provider selected")
+        provider_application = (
+            db.query(ProviderApplicationRecordORM)
+            .filter_by(provider_id=selected_referral.provider_id, status="approved")
+            .order_by(ProviderApplicationRecordORM.created_at.desc())
+            .first()
+        )
+        if provider_application is None:
+            raise HTTPException(
+                status_code=409,
+                detail="The selected provider is not connected to an approved dashboard",
+            )
     try:
         result = confirm_referral(
             db,
             session_id,
             share_consent=payload.share_consent,
+            send_directly=payload.send_directly,
             contact_verified=session.phone_verified_at is not None,
-            is_production=(
-                settings.app_env.strip().lower() == "production"
-                and not settings.public_demo_mode
-            ),
+            is_production=is_production,
             is_demo=settings.public_demo_mode,
             family_subject=family_principal.subject if family_principal else None,
         )
@@ -369,6 +390,44 @@ def submit_referral(
                     db,
                     settings=settings,
                     referral_id=referral.id,
+                )
+            except NotificationDeliveryError as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Referral notification could not be queued",
+                ) from exc
+    elif result["status"] == "pending_provider_response":
+        referral = db.get(ReferralRecordORM, result["reference_id"])
+        provider = db.get(ProviderRecordORM, result["provider_id"])
+        if referral is None or provider is None or provider_application is None:
+            raise HTTPException(
+                status_code=409,
+                detail="The selected provider dashboard is unavailable",
+            )
+        create_in_app_notification(
+            db,
+            recipient_subject=provider_application.auth0_subject,
+            notification_type="new_provider_referral",
+            title="New patient care request",
+            body="A family submitted a consented, contact-verified request to your organization.",
+            resource_id=referral.id,
+        )
+        provider_email = (provider.contact_json or {}).get("email") or (
+            provider_application.contact_email
+        )
+        if provider_email:
+            try:
+                notify_provider_of_new_request(
+                    db,
+                    settings=settings,
+                    provider_email=provider_email,
+                    provider_name=provider.name,
+                    referral_id=referral.id,
+                    family_name=None,
+                    care_summary=(
+                        "A new consented care request is available in your authenticated "
+                        "provider dashboard."
+                    ),
                 )
             except NotificationDeliveryError as exc:
                 raise HTTPException(

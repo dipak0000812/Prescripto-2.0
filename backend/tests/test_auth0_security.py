@@ -55,6 +55,23 @@ def test_family_request_creation_requires_explicit_permission() -> None:
     assert error.value.status_code == 403
 
 
+def test_staging_family_request_requires_an_authenticated_principal() -> None:
+    settings = Settings(
+        app_env="staging",
+        zenkai_deployment_mode="staging",
+        public_demo_mode=False,
+    )
+    expected = AuthPrincipal(
+        subject="auth0|family",
+        permissions=frozenset({"create:care_requests"}),
+    )
+
+    with patch("app.security.auth0.get_current_principal", return_value=expected):
+        principal = get_family_request_principal(_credentials(), settings)
+
+    assert principal == expected
+
+
 def test_demo_family_request_does_not_require_auth0_identity() -> None:
     principal = get_family_request_principal(
         None,
@@ -92,8 +109,77 @@ def test_auth0_token_is_verified_for_expected_issuer_and_audience() -> None:
 
     assert principal == AuthPrincipal(
         subject="auth0|staff-1",
-        permissions=frozenset({"read:operator"}),
+        permissions=frozenset({"read:operator", "read:notifications"}),
+        roles=frozenset({"staff"}),
     )
+
+
+@pytest.mark.parametrize(
+    ("role", "expected_permission"),
+    [
+        ("patient", "create:care_requests"),
+        ("provider_applicant", "submit:provider_application"),
+    ],
+)
+def test_safe_auth0_roles_map_to_backend_permissions(
+    role: str,
+    expected_permission: str,
+) -> None:
+    settings = Settings(
+        app_env="production",
+        auth0_domain="tenant.example.auth0.com",
+        auth0_audience="https://api.zenkai.example",
+    )
+
+    class FakeJwksClient:
+        def get_signing_key_from_jwt(self, _token: str):
+            return type("SigningKey", (), {"key": "public-key"})()
+
+    with (
+        patch("app.security.auth0._jwks_client", return_value=FakeJwksClient()),
+        patch(
+            "app.security.auth0.jwt.decode",
+            return_value={
+                "sub": "auth0|safe-role",
+                "permissions": [],
+                "https://zenkai.care/roles": [role],
+            },
+        ),
+    ):
+        principal = get_current_principal(_credentials(), settings)
+
+    assert role in principal.roles
+    assert expected_permission in principal.permissions
+    assert "manage:providers" not in principal.permissions
+    assert "view:admin_dashboard" not in principal.permissions
+
+
+def test_unknown_auth0_role_claim_is_rejected() -> None:
+    settings = Settings(
+        app_env="production",
+        auth0_domain="tenant.example.auth0.com",
+        auth0_audience="https://api.zenkai.example",
+    )
+
+    class FakeJwksClient:
+        def get_signing_key_from_jwt(self, _token: str):
+            return type("SigningKey", (), {"key": "public-key"})()
+
+    with (
+        patch("app.security.auth0._jwks_client", return_value=FakeJwksClient()),
+        patch(
+            "app.security.auth0.jwt.decode",
+            return_value={
+                "sub": "auth0|unsafe-role",
+                "permissions": [],
+                "https://zenkai.care/roles": ["admin"],
+            },
+        ),
+        pytest.raises(HTTPException) as error,
+    ):
+        get_current_principal(_credentials(), settings)
+
+    assert error.value.status_code == 403
 
 
 def test_invalid_auth0_token_is_rejected() -> None:
@@ -132,16 +218,25 @@ def test_operator_permission_allows_authorized_staff() -> None:
     assert require_operator(principal) == principal
 
 
-@pytest.mark.parametrize("app_env", ["production", "Production", " production "])
+@pytest.mark.parametrize(
+    ("app_env", "deployment_mode"),
+    [
+        ("production", "production"),
+        ("Production", "production"),
+        (" production ", "production"),
+        ("staging", "staging"),
+    ],
+)
 def test_production_session_cookie_is_secure_for_normalized_environment(
     app_env: str,
+    deployment_mode: str,
 ) -> None:
     response = Response()
     set_session_access_cookie(
         response,
         session_id="session-1",
         token="session-token",
-        settings=Settings(app_env=app_env),
+        settings=Settings(app_env=app_env, zenkai_deployment_mode=deployment_mode),
     )
 
     assert "secure" in response.headers["set-cookie"].lower()

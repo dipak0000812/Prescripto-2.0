@@ -12,6 +12,8 @@ services:
     envVars:
       - key: APP_ENV
         value: production
+      - key: ZENKAI_DEPLOYMENT_MODE
+        value: evaluation
       - key: LOG_LEVEL
         value: INFO
       - key: REDACT_LOGS
@@ -49,4 +51,6 @@ services:
       - key: VITE_AUTH0_CLIENT_ID
         sync: false
       - key: VITE_AUTH0_AUDIENCE
+        sync: false
+      - key: SUPPORT_EMAIL
         sync: false
