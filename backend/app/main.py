@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from app.api.accounts import router as accounts_router
 from app.api.admin_dashboard import router as admin_dashboard_router
 from app.api.demo import router as demo_router
+from app.api.dev_tools import router as dev_tools_router
 from app.api.family_profiles import router as family_profiles_router
 from app.api.family_profiles import session_router as saved_profile_session_router
 from app.api.family_requests import router as family_requests_router
@@ -153,6 +154,7 @@ app.include_router(provider_admin_router)
 app.include_router(referral_admin_router)
 app.include_router(staff_access_router)
 app.include_router(twilio_router)
+app.include_router(dev_tools_router)
 
 
 @app.get("/health")

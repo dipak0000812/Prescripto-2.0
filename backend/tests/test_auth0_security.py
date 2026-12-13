@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -7,6 +8,8 @@ from jwt.exceptions import PyJWKClientError
 
 from app.config import Settings
 from app.security.auth0 import (
+    ROLE_PERMISSIONS,
+    ROLES_CLAIM,
     AuthPrincipal,
     get_current_principal,
     get_family_request_principal,
@@ -152,6 +155,24 @@ def test_safe_auth0_roles_map_to_backend_permissions(
     assert expected_permission in principal.permissions
     assert "manage:providers" not in principal.permissions
     assert "view:admin_dashboard" not in principal.permissions
+
+
+def test_backend_permissions_and_role_claim_match_auth0_setup_docs() -> None:
+    repository_root = Path(__file__).resolve().parents[2]
+    setup_document = (repository_root / "docs" / "AUTH0_SETUP.md").read_text(
+        encoding="utf-8"
+    )
+    action_source = (repository_root / "docs" / "auth0-action.js").read_text(
+        encoding="utf-8"
+    )
+    documented_scopes = set(
+        setup_document.split("```text\n", 1)[1].split("```", 1)[0].split()
+    )
+    backend_permissions = set().union(*ROLE_PERMISSIONS.values())
+
+    assert backend_permissions == documented_scopes
+    assert ROLES_CLAIM == "https://zenkai.care/roles"
+    assert ROLES_CLAIM in action_source
 
 
 def test_unknown_auth0_role_claim_is_rejected() -> None:
