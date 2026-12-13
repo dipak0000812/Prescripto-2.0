@@ -13,7 +13,9 @@ import {
   selectProvider,
   startContactVerification,
   sendMessageStream,
+  submitUserProviderRequest,
   withdrawFamilyCareRequest,
+  restoreAuthState,
 } from "./api";
 import type {
   FamilyCareRequestItem,
@@ -104,10 +106,41 @@ function App() {
     if (runDemoOnWorkspaceOpenRef.current) {
       runDemoOnWorkspaceOpenRef.current = false;
       return;
-    } else if (!sessionId) {
+    }
+    // If we have a sessionId from restored auth state, load the session
+    // Otherwise bootstrap a new session
+    if (!sessionId) {
       void bootstrapSession();
     }
   }, [showLanding, sessionId]);
+
+  // Restore session after Auth0 callback and on app startup
+  useEffect(() => {
+    // Check if we're coming from an Auth0 redirect (login callback)
+    const urlParams = new URLSearchParams(window.location.search);
+    const callback = urlParams.get("code") || urlParams.get("state");
+
+    if (callback && !showLanding) {
+      // Auth0 redirect callback has been handled, clear the params
+      const newUrl = window.location.pathname;
+      window.history.replaceState({}, document.title, newUrl);
+      return;
+    }
+
+    // If not authenticated and not in public demo mode, try to restore session
+    if (!auth.authenticated && !publicDemo) {
+      const restored = restoreAuthState();
+      if (restored && restored.sessionId) {
+        setSessionId(restored.sessionId);
+        void refreshSession(restored.sessionId);
+        return;
+      }
+    }
+
+    if (!sessionId && !showLanding) {
+      void bootstrapSession();
+    }
+  }, [showLanding, auth.authenticated, publicDemo, sessionId, referralReferenceId, referralStatus]);
 
   useEffect(() => {
     if (!auth.authenticated || publicDemo) {
@@ -509,6 +542,50 @@ function App() {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to submit referral");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSubmitProviderRequest() {
+    if (!sessionId || !selectedProviderId) {
+      return;
+    }
+    if (!shareConsent) {
+      setError("You must consent to share care summary and contact details with the provider.");
+      return;
+    }
+    if (requirePhoneVerification && !contactVerified) {
+      setError("Verify your contact number before submitting the request.");
+      return;
+    }
+    if (requireFamilyAuth && !auth.authenticated) {
+      setError(
+        auth.configured
+          ? "Sign in before submitting a care request."
+          : "Auth0 is not configured, so a care request cannot be submitted.",
+      );
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await submitUserProviderRequest(
+        {
+          provider_id: selectedProviderId,
+          share_consent: true,
+          contact_verified: contactVerified,
+        },
+        auth.getAccessToken,
+      );
+      setReferralStatus(result.status);
+      setReferralReferenceId(result.reference_id);
+      await refreshSession(sessionId);
+      setError(
+        "Your care request has been sent to the provider. They will review and respond in their dashboard."
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to submit provider request");
     } finally {
       setLoading(false);
     }
@@ -1126,19 +1203,36 @@ function App() {
                   this selected provider for referral coordination.
                 </span>
               </label>
-              <button
-                type="button"
-                disabled={
-                  loading
-                  || !shareConsent
-                  || (requirePhoneVerification && !contactVerified)
-                  || (saveProfileForFuture && !contactVerified)
-                  || (requireFamilyAuth && !auth.authenticated)
-                }
-                onClick={() => void handleConfirmReferral()}
-              >
-                {publicDemo ? "Record simulated referral" : "Submit referral request"}
-              </button>
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                <button
+                  type="button"
+                  disabled={
+                    loading
+                    || !shareConsent
+                    || (requirePhoneVerification && !contactVerified)
+                    || (saveProfileForFuture && !contactVerified)
+                    || (requireFamilyAuth && !auth.authenticated)
+                  }
+                  onClick={() => void handleConfirmReferral()}
+                >
+                  {publicDemo ? "Record simulated referral" : "Submit referral request"}
+                </button>
+                {!publicDemo ? (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={
+                      loading
+                      || !shareConsent
+                      || (requirePhoneVerification && !contactVerified)
+                      || (requireFamilyAuth && !auth.authenticated)
+                    }
+                    onClick={() => void handleSubmitProviderRequest()}
+                  >
+                    Send request directly to provider
+                  </button>
+                ) : null}
+              </div>
             </section>
           ) : null}
 

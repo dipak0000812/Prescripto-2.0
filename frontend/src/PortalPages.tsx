@@ -196,6 +196,13 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
     };
   }, [auth.authenticated, auth.getAccessToken, demoMode]);
 
+  // Restore provider session state after refresh
+  useEffect(() => {
+    if (!auth.authenticated) return;
+    // Provider dashboard should maintain state through Auth0 session
+    // No additional restoration needed beyond what Auth0 provides
+  }, [auth.authenticated]);
+
   function updateField(name: keyof typeof initialForm, value: string) {
     setForm((current) => ({ ...current, [name]: value }));
   }

@@ -205,6 +205,21 @@ export type FamilyCareRequestItem = {
   updated_at: string;
 };
 
+export type UserProviderRequestRequest = {
+  provider_id: string;
+  share_consent: boolean;
+  contact_verified: boolean;
+};
+
+export type UserProviderRequestResponse = {
+  reference_id: string;
+  provider_id: string;
+  provider_name: string | null;
+  status: string;
+  submitted_at: string;
+  contact_verified: boolean;
+};
+
 export type SavedFamilyProfileSummary = {
   profile_id: string;
   recipient_age: number | null;
@@ -575,6 +590,47 @@ export async function deleteSavedFamilyProfiles(resumeToken: string): Promise<nu
   }
   const result = (await response.json()) as { deleted: number };
   return result.deleted;
+}
+
+export function restoreAuthState() {
+  try {
+    if (typeof window === "undefined") return null;
+    const stored = localStorage.getItem("zenkai_auth_state");
+    if (!stored) return null;
+    const state = JSON.parse(stored);
+    if (!stored || !state.authenticated || !state.timestamp) return null;
+    const now = Date.now();
+    const storedTime = typeof state.timestamp === "number" ? state.timestamp : 0;
+    if (now - storedTime < 30 * 60 * 1000) {
+      return {
+        authenticated: state.authenticated,
+        userName: state.userName,
+        sessionId: state.sessionId,
+      };
+    }
+    return null;
+  } catch (e) {
+    return null;
+  }
+}
+
+export async function submitUserProviderRequest(
+  payload: UserProviderRequestRequest,
+  getAccessToken?: GetAccessToken,
+): Promise<UserProviderRequestResponse> {
+  const response = await authorizedFetch(
+    "/family/requests/submit-to-provider",
+    getAccessToken,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to submit provider request"));
+  }
+  return response.json();
 }
 
 export async function submitProviderApplication(

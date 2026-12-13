@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -5,17 +6,32 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.config import Settings, get_settings
 from app.db.database import get_db_session
-from app.db.tables import ProviderRecordORM, ReferralEventRecordORM, ReferralRecordORM
+from app.db.tables import (
+    ProviderRecordORM,
+    ReferralEventRecordORM,
+    ReferralRecordORM,
+    SessionRecord,
+)
+from app.models.intake import IntakeRecord
 from app.security.auth0 import (
     READ_OWN_CARE_REQUESTS,
     WITHDRAW_OWN_CARE_REQUESTS,
     AuthPrincipal,
     require_permission,
 )
+from app.api.schemas import UserProviderRequestRequest, UserProviderRequestResponse
+from app.services.notifications import (
+    NotificationDeliveryError,
+    notify_provider_of_new_request,
+)
 
 router = APIRouter(prefix="/family/requests", tags=["family care requests"])
 DbSession = Annotated[Session, Depends(get_db_session)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+
+logger = logging.getLogger(__name__)
 
 
 class FamilyCareRequestItem(BaseModel):
@@ -109,3 +125,111 @@ def withdraw_family_request(
     )
     db.flush()
     return _request_item(db, referral)
+
+
+@router.post("/submit-to-provider", response_model=UserProviderRequestResponse)
+def submit_user_provider_request(
+    payload: UserProviderRequestRequest,
+    db: DbSession,
+    settings: SettingsDep,
+    family: Annotated[AuthPrincipal, Depends(require_permission(READ_OWN_CARE_REQUESTS))],
+) -> UserProviderRequestResponse:
+    """Submit a care request directly to a selected provider.
+
+    This is used when a user selects a provider from AI recommendations
+    and wants to submit a service request. The request goes directly to
+    the provider's dashboard with status pending_provider_response.
+    """
+    # Verify the user has a pending referral for this provider
+    referral = (
+        db.query(ReferralRecordORM)
+        .filter_by(
+            family_auth0_subject=family.subject,
+            provider_id=payload.provider_id,
+            status="pending_operator_review",
+        )
+        .one_or_none()
+    )
+
+    if referral is None:
+        raise HTTPException(
+            status_code=400,
+            detail="No pending referral found for this provider. Complete the referral workflow first.",
+        )
+
+    # Verify consent and contact verification
+    if not payload.share_consent:
+        raise HTTPException(
+            status_code=400,
+            detail="Consent to share care summary and contact details is required",
+        )
+
+    if not payload.contact_verified:
+        raise HTTPException(
+            status_code=400,
+            detail="Phone number must be verified before submitting provider request",
+        )
+
+    # Check if provider exists and is active
+    provider = db.get(ProviderRecordORM, referral.provider_id)
+    if provider is None:
+        raise HTTPException(status_code=404, detail="Provider not found")
+    if not provider.is_active:
+        raise HTTPException(status_code=400, detail="Provider is no longer active")
+
+    now = datetime.now(UTC)
+
+    # Update the referral status and persist consent
+    prior_status = referral.status
+    referral.status = "pending_provider_response"
+    referral.share_consent_at = now
+    referral.contact_verified_at = now if payload.contact_verified else referral.contact_verified_at
+    db.add(
+        ReferralEventRecordORM(
+            referral_id=referral.id,
+            event="family_consented_to_provider",
+            from_status=prior_status,
+            to_status=referral.status,
+            actor_type="family",
+            actor_id=family.subject,
+            notes="Family consented to share care summary and contact details with selected provider.",
+            metadata_json={"share_consent": payload.share_consent, "contact_verified": payload.contact_verified},
+        )
+    )
+    db.flush()
+
+    # Send notification to provider about new request
+    try:
+        session = db.get(SessionRecord, referral.session_id)
+        intake = IntakeRecord.model_validate(session.intake.structured_json if session.intake else {})
+        care_summary = (
+            f"Age: {intake.care_recipient.age or 'Not provided'}, "
+            f"Care types: {', '.join(intake.care_needs.requested_care_types) or 'Not specified'}, "
+            f"Location: {intake.preferred_postal_code() or 'Not provided'}, "
+            f"Budget: ₹{intake.financial.monthly_budget_max or 'Not specified'}/month"
+        )
+        family_name = intake.caller.name
+
+        if provider.contact_json and provider.contact_json.get("email"):
+            notify_provider_of_new_request(
+                db,
+                settings=settings,
+                provider_email=provider.contact_json["email"],
+                provider_name=provider.name,
+                referral_id=referral.id,
+                family_name=family_name,
+                care_summary=care_summary,
+            )
+    except Exception as exc:
+        logger.warning("Failed to queue provider notification", extra={"error": str(exc)})
+
+    # Return the request item
+    provider_name = provider.name if provider else None
+    return UserProviderRequestResponse(
+        reference_id=referral.id,
+        provider_id=referral.provider_id,
+        provider_name=provider_name,
+        status=referral.status,
+        submitted_at=referral.created_at.isoformat(),
+        contact_verified=referral.contact_verified_at is not None,
+    )

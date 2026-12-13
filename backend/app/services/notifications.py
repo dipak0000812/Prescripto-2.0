@@ -232,3 +232,53 @@ def notify_staff_of_referral(
             "No family or clinical details are included in this email.\n"
         ),
     )
+
+
+def notify_provider_of_new_request(
+    db: Session,
+    *,
+    settings: Settings,
+    provider_email: str,
+    provider_name: str,
+    referral_id: str,
+    family_name: str | None,
+    care_summary: str,
+) -> None:
+    enqueue_notification(
+        db,
+        settings=settings,
+        recipient=provider_email,
+        subject=f"New care request for {provider_name}",
+        text=(
+            f"Hello,\n\nA new care request has been submitted to {provider_name}.\n"
+            f"Referral reference: {referral_id}\n"
+            f"Family contact: {family_name or 'Not provided'}\n"
+            f"Care summary: {care_summary}\n\n"
+            "Please log into your Zenkai provider dashboard to review and respond.\n"
+        ),
+    )
+
+
+def notify_family_of_provider_response(
+    db: Session,
+    *,
+    settings: Settings,
+    family_email: str,
+    referral_id: str,
+    provider_name: str,
+    status: str,
+    response: str | None,
+) -> None:
+    status_text = "accepted" if status == "provider_accepted" else "declined"
+    enqueue_notification(
+        db,
+        settings=settings,
+        recipient=family_email,
+        subject=f"Provider {status_text} your care request",
+        text=(
+            f"Hello,\n\nThe provider {provider_name} has {status_text} your care request.\n"
+            f"Referral reference: {referral_id}\n"
+            f"Provider response: {response or 'No response provided'}\n\n"
+            "Please log into your Zenkai account to view the full details.\n"
+        ),
+    )

@@ -58,6 +58,25 @@ class ProviderReferralResponseRequest(BaseModel):
     response: str = Field(min_length=1, max_length=1000)
 
 
+class UserProviderRequestRequest(BaseModel):
+    provider_id: str = Field(min_length=1, max_length=64)
+    share_consent: bool = Field(
+        description="Consent to share care summary and contact details with the provider"
+    )
+    contact_verified: bool = Field(
+        description="Phone number has been verified via SMS verification"
+    )
+
+
+class UserProviderRequestResponse(BaseModel):
+    reference_id: str
+    provider_id: str
+    provider_name: str | None
+    status: str
+    submitted_at: str
+    contact_verified: bool
+
+
 class SessionDetailResponse(BaseModel):
     session_id: str
     state: str

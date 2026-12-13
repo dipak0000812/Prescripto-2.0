@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -6,6 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.schemas import ProviderReferralResponseRequest
+from app.config import Settings, get_settings
 from app.db.database import get_db_session
 from app.db.tables import (
     ProviderApplicationRecordORM,
@@ -21,9 +23,16 @@ from app.security.auth0 import (
     AuthPrincipal,
     require_permission,
 )
+from app.services.notifications import (
+    NotificationDeliveryError,
+    notify_family_of_provider_response,
+)
 
 router = APIRouter(prefix="/provider/referrals", tags=["provider referrals"])
 DbSession = Annotated[Session, Depends(get_db_session)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+
+logger = logging.getLogger(__name__)
 
 
 class ProviderReferralItem(BaseModel):
@@ -128,6 +137,7 @@ def _get_owned_referral(
             "provider_accepted",
             "provider_declined",
             "completed",
+            "pending_provider_response",
         }
     ):
         raise HTTPException(status_code=404, detail="Provider referral not found")
@@ -155,6 +165,7 @@ def list_provider_referrals(
                     "provider_accepted",
                     "provider_declined",
                     "completed",
+                    "pending_provider_response",
                 ]
             ),
         )
@@ -176,7 +187,7 @@ def respond_to_provider_referral(
 ) -> ProviderReferralItem:
     provider_ids = _owned_verified_provider_ids(db, provider)
     referral = _get_owned_referral(db, referral_id, provider_ids)
-    if referral.status != "submitted_to_provider":
+    if referral.status not in {"submitted_to_provider", "pending_provider_response"}:
         raise HTTPException(
             status_code=409,
             detail="This referral has already received a provider response",
@@ -198,6 +209,28 @@ def respond_to_provider_referral(
         )
     )
     db.flush()
+
+    # Send notification to family about provider response
+    try:
+        session = db.get(SessionRecord, referral.session_id)
+        intake = IntakeRecord.model_validate(session.intake.structured_json if session.intake else {})
+        provider_record = db.get(ProviderRecordORM, referral.provider_id)
+        provider_email = provider_record.contact_json.get("email") if provider_record.contact_json else None
+
+        if provider_email and intake.caller.email:
+            notify_family_of_provider_response(
+                db,
+                settings=settings,
+                family_email=intake.caller.email,
+                referral_id=referral.id,
+                provider_name=provider_record.name,
+                status=payload.status,
+                response=payload.response.strip(),
+            )
+    except Exception as exc:
+        # Log but don't fail the request
+        logger.warning("Failed to queue family notification", extra={"error": str(exc)})
+
     return _provider_referral_item(db, referral)
 
 
