@@ -1,5 +1,18 @@
 # Authentication and access boundary
 
+## Browser authentication
+
+The frontend uses `Auth0Provider` and the Auth0 React SDK as its only identity
+source. The SDK restores an existing Auth0 session and handles OAuth callbacks;
+the application keeps its token cache in memory and does not restore an
+authenticated flag, username, access token, or refresh token from browser
+storage. Protected API calls acquire an Auth0 access token for the configured
+audience and fail before sending the request if no token is available. The
+care workspace and provider/staff portal selection is kept in the URL so the
+application returns to the selected area after refresh without persisting
+identity or credentials. Refreshing care intake starts a new guest session;
+account-owned requests are loaded again from the Auth0-protected API.
+
 ## Family sessions and care requests
 
 Family intake is guest-first. Creating a session issues a random,

@@ -79,3 +79,38 @@ test("unconfigured Auth0 never supplies a local authenticated identity", async (
   assert.doesNotMatch(authContext, /import\.meta\.env\.DEV|Local development/);
   assert.match(authSource, /value=\{unconfiguredAuthSession\}/);
 });
+
+test("browser storage cannot restore authentication or supply an API identity", async () => {
+  const authSource = await readFile(
+    new URL("src/auth.tsx", frontendDirectory),
+    "utf8",
+  );
+  const authContext = await readFile(
+    new URL("src/authContext.ts", frontendDirectory),
+    "utf8",
+  );
+  const apiSource = await readFile(
+    new URL("src/api.ts", frontendDirectory),
+    "utf8",
+  );
+  const appSource = await readFile(
+    new URL("src/App.tsx", frontendDirectory),
+    "utf8",
+  );
+  const applicationSources = [authSource, authContext, apiSource, appSource].join("\n");
+
+  assert.doesNotMatch(
+    applicationSources,
+    /localStorage\.(?:getItem|setItem|removeItem)|zenkai_auth_state|persistAuthState|restoreAuthState/,
+  );
+  assert.match(authSource, /authenticated:\s*isAuthenticated/);
+  assert.match(authSource, /cacheLocation="memory"/);
+  assert.match(authSource, /appState:\s*\{\s*returnTo:/);
+  assert.match(appSource, /portal === "provider" \|\| portal === "staff"/);
+  assert.match(appSource, /params\.get\("workspace"\) !== "care"/);
+  assert.match(appSource, /const portal = getInitialPortalPage\(\);[\s\S]*if \(portal\)/);
+  assert.match(apiSource, /if \(!token\)/);
+  assert.match(apiSource, /headers\.set\("Authorization", `Bearer \$\{token\}`\)/);
+  assert.match(apiSource, /allowAnonymous = false/);
+  assert.match(apiSource, /else if \(!options\.allowAnonymous\)/);
+});

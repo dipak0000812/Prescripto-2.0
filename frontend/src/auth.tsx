@@ -10,7 +10,7 @@ const clientId = runtimeConfig.auth0ClientId ?? import.meta.env.VITE_AUTH0_CLIEN
 const audience = runtimeConfig.auth0Audience ?? import.meta.env.VITE_AUTH0_AUDIENCE;
 const auth0Configured = Boolean(domain && clientId && audience);
 
-function Auth0SessionBridge({ children }: { children: ReactNode }) {
+function AuthContent({ children }: { children: ReactNode }) {
   const {
     isLoading,
     isAuthenticated,
@@ -20,18 +20,33 @@ function Auth0SessionBridge({ children }: { children: ReactNode }) {
     loginWithPopup: auth0LoginWithPopup,
     logout: auth0Logout,
   } = useAuth0();
+
   const getAccessToken = useCallback(async () => {
-    if (!isAuthenticated || !audience) {
-      return null;
+    if (!isAuthenticated) {
+      throw new Error("Sign in is required to request an access token");
     }
-    return (await getAccessTokenSilently({ authorizationParams: { audience } })) ?? null;
+    if (!audience) {
+      throw new Error("Auth0 API audience is not configured");
+    }
+    const token = await getAccessTokenSilently({ authorizationParams: { audience } });
+    if (!token) {
+      throw new Error("Auth0 did not return an access token");
+    }
+    return token;
   }, [getAccessTokenSilently, isAuthenticated]);
+
   const login = useCallback(() => {
-    void loginWithRedirect();
+    void loginWithRedirect({
+      appState: {
+        returnTo: `${window.location.pathname}${window.location.search}${window.location.hash}`,
+      },
+    });
   }, [loginWithRedirect]);
+
   const loginWithPopup = useCallback(async () => {
     await auth0LoginWithPopup();
   }, [auth0LoginWithPopup]);
+
   const logout = useCallback(() => {
     void auth0Logout({
       logoutParams: { returnTo: window.location.origin },
@@ -56,80 +71,9 @@ function Auth0SessionBridge({ children }: { children: ReactNode }) {
   );
 }
 
-// Persist authentication state to localStorage for session restoration
-const AUTH_STATE_KEY = "zenkai_auth_state";
-
-function persistAuthState(state: {
-  authenticated: boolean;
-  userName: string | null;
-  sessionId: string | null;
-}) {
-  try {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(AUTH_STATE_KEY, JSON.stringify(state));
-    }
-  } catch (e) {
-    // Ignore storage errors
-  }
-}
-
-function restoreAuthState(): {
-  authenticated: boolean;
-  userName: string | null;
-  sessionId: string | null;
-} | null {
-  try {
-    if (typeof window === "undefined") return null;
-    const stored = localStorage.getItem(AUTH_STATE_KEY);
-    if (!stored) return null;
-    const state = JSON.parse(stored);
-    // Validate that the stored state is recent (within 30 minutes)
-    if (state && state.authenticated && state.timestamp) {
-      const now = Date.now();
-      const storedTime = typeof state.timestamp === "number" ? state.timestamp : 0;
-      if (now - storedTime < 30 * 60 * 1000) {
-        return {
-          authenticated: state.authenticated,
-          userName: state.userName,
-          sessionId: state.sessionId,
-        };
-      }
-    }
-    return null;
-  } catch (e) {
-    return null;
-  }
-}
-
 export function AuthProvider({ children }: { children: ReactNode }) {
   if (!auth0Configured) {
-    // In demo mode without Auth0, try to restore session from localStorage
-    const restored = restoreAuthState();
-    if (restored) {
-      // Set up a minimal auth session for restored users
-      return (
-        <AuthContext.Provider
-          value={{
-            configured: false,
-            loading: false,
-            authenticated: restored.authenticated,
-            userName: restored.userName,
-            getAccessToken: async () => null,
-            login: () => undefined,
-            loginWithPopup: async () => undefined,
-            logout: () => {
-              try {
-                localStorage.removeItem(AUTH_STATE_KEY);
-              } catch (e) {
-                // Ignore
-              }
-            },
-          }}
-        >
-          {children}
-        </AuthContext.Provider>
-      );
-    }
+    // Keep public browsing available without inventing an authenticated identity.
     return (
       <AuthContext.Provider
         value={unconfiguredAuthSession}
@@ -139,86 +83,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
   }
 
-  // Auth0 is configured - use normal flow with session restoration
-  const {
-    isLoading,
-    isAuthenticated,
-    user,
-    getAccessTokenSilently,
-    loginWithRedirect,
-    loginWithPopup: auth0LoginWithPopup,
-    logout: auth0Logout,
-  } = useAuth0();
-
-  // On mount, try to restore session from localStorage if not already authenticated
-  // This handles browser refresh / restart scenarios
-  useCallback(async () => {
-    // If already authenticated by Auth0, no need to restore
-    if (isAuthenticated) {
-      // Still persist the authenticated state
-      persistAuthState({
-        authenticated: true,
-        userName: user?.name ?? user?.email ?? null,
-        sessionId: null,
-        timestamp: Date.now(),
-      });
-      return;
-    }
-    // Try to restore from localStorage
-    const restored = restoreAuthState();
-    if (restored) {
-      // We need to manually authenticate the session
-      // Store the restored state and mark as authenticated
-      persistAuthState({
-        authenticated: true,
-        userName: restored.userName,
-        sessionId: null,
-        timestamp: Date.now(),
-      });
-    }
-  }, []);
-
-  const getAccessToken = useCallback(async () => {
-    if (!isAuthenticated || !audience) {
-      return null;
-    }
-    return (await getAccessTokenSilently({ authorizationParams: { audience } })) ?? null;
-  }, [getAccessTokenSilently, isAuthenticated]);
-
-  const login = useCallback(() => {
-    void loginWithRedirect();
-  }, [loginWithRedirect]);
-
-  const loginWithPopup = useCallback(async () => {
-    await auth0LoginWithPopup();
-  }, [auth0LoginWithPopup]);
-
-  const logout = useCallback(() => {
-    void auth0Logout({
-      logoutParams: { returnTo: window.location.origin },
-    });
-    // Clear persisted auth state on logout
-    try {
-      localStorage.removeItem(AUTH_STATE_KEY);
-    } catch (e) {
-      // Ignore
-    }
-  }, [auth0Logout]);
-
+  // Auth0 is configured - use normal flow with Auth0 SDK session management
   return (
-    <AuthContext.Provider
-      value={{
-        configured: auth0Configured,
-        loading: isLoading,
-        authenticated: isAuthenticated,
-        userName: user?.name ?? user?.email ?? null,
-        getAccessToken,
-        login,
-        loginWithPopup,
-        logout,
+    <Auth0Provider
+      domain={domain!}
+      clientId={clientId!}
+      cacheLocation="memory"
+      authorizationParams={{
+        redirect_uri: window.location.origin,
+        audience,
+        scope: "openid profile email",
       }}
     >
-      {children}
-    </AuthContext.Provider>
+      <AuthContent>{children}</AuthContent>
+    </Auth0Provider>
   );
 }

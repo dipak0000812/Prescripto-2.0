@@ -129,10 +129,12 @@ function SignInPrompt({
   title,
   onLogin,
   configured,
+  loading,
 }: {
   title: string;
   onLogin: () => void;
   configured: boolean;
+  loading: boolean;
 }) {
   return (
     <section className="portal-card portal-signin">
@@ -142,7 +144,8 @@ function SignInPrompt({
           ? "Sign in with your Zenkai account to continue."
           : "Auth0 is not configured for this deployment. Ask the administrator to finish identity setup."}
       </p>
-      {configured ? (
+      {loading ? <p role="status">Checking your secure sign-in session…</p> : null}
+      {!loading && configured ? (
         <button type="button" className="portal-primary" onClick={onLogin}>
           Continue with secure sign-in
         </button>
@@ -196,13 +199,6 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
     };
   }, [auth.authenticated, auth.getAccessToken, demoMode]);
 
-  // Restore provider session state after refresh
-  useEffect(() => {
-    if (!auth.authenticated) return;
-    // Provider dashboard should maintain state through Auth0 session
-    // No additional restoration needed beyond what Auth0 provides
-  }, [auth.authenticated]);
-
   function updateField(name: keyof typeof initialForm, value: string) {
     setForm((current) => ({ ...current, [name]: value }));
   }
@@ -252,6 +248,15 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
       setError(cause instanceof Error ? cause.message : "Unable to submit application");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function signIn() {
+    setError(null);
+    try {
+      await auth.loginWithPopup();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to sign in");
     }
   }
 
@@ -306,8 +311,9 @@ export function ProviderOnboardingPage({ onBack }: PortalPageProps) {
         {!auth.authenticated ? (
           <SignInPrompt
             title="Provider account sign-in"
-            onLogin={auth.login}
+            onLogin={() => void signIn()}
             configured={auth.configured}
+            loading={auth.loading}
           />
         ) : (
           <>
@@ -609,6 +615,15 @@ export function StaffPortalPage({ onBack }: PortalPageProps) {
   const canManageProviders = permissions.includes("manage:providers");
   const canManageReferrals = permissions.includes("manage:referrals");
 
+  async function signIn() {
+    setError(null);
+    try {
+      await auth.loginWithPopup();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to sign in");
+    }
+  }
+
   useEffect(() => {
     if (auth.authenticated) {
       void loadDashboard();
@@ -731,7 +746,12 @@ export function StaffPortalPage({ onBack }: PortalPageProps) {
       />
       <main className="portal-content">
         {!auth.authenticated ? (
-          <SignInPrompt title="Staff sign-in required" onLogin={auth.login} configured={auth.configured} />
+          <SignInPrompt
+            title="Staff sign-in required"
+            onLogin={() => void signIn()}
+            configured={auth.configured}
+            loading={auth.loading}
+          />
         ) : (
           <>
             <div className="portal-notice">

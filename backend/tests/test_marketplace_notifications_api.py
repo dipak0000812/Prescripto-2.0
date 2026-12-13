@@ -107,6 +107,10 @@ def test_review_decision_queues_provider_status_email(client) -> None:
     submitted = test_client.post("/provider-applications", json=_application_payload())
     application_id = submitted.json()["id"]
 
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="marketplace-reviewer",
+        permissions=frozenset({"manage:providers"}),
+    )
     approved = test_client.post(
         f"/admin/provider-applications/{application_id}/approve",
         json={"verification_notes": "License checked against the issuing council register."},

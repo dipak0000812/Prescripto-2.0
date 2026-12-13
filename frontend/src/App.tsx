@@ -15,7 +15,6 @@ import {
   sendMessageStream,
   submitUserProviderRequest,
   withdrawFamilyCareRequest,
-  restoreAuthState,
 } from "./api";
 import type {
   FamilyCareRequestItem,
@@ -54,10 +53,25 @@ const REQUIRED_INTAKE_FIELDS = [
 
 const ALL_REQUIRED_FIELDS = [...REQUIRED_INTAKE_FIELDS];
 
+function getInitialPortalPage(): "provider" | "staff" | null {
+  const portal = new URLSearchParams(window.location.search).get("portal");
+  return portal === "provider" || portal === "staff" ? portal : null;
+}
+
+function shouldShowLandingPage(): boolean {
+  const params = new URLSearchParams(window.location.search);
+  return (
+    getInitialPortalPage() === null
+    && params.get("workspace") !== "care"
+  );
+}
+
 function App() {
   const auth = useAuthSession();
-  const [showLanding, setShowLanding] = useState(true);
-  const [portalPage, setPortalPage] = useState<"provider" | "staff" | null>(null);
+  const [portalPage, setPortalPage] = useState<"provider" | "staff" | null>(
+    getInitialPortalPage,
+  );
+  const [showLanding, setShowLanding] = useState(shouldShowLandingPage);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<SessionMessage[]>([]);
   const [matches, setMatches] = useState<MatchResult[]>([]);
@@ -100,47 +114,32 @@ function App() {
   }, [micEnabled]);
 
   useEffect(() => {
-    if (showLanding) {
+    if (!auth.authenticated) {
+      return;
+    }
+    const portal = getInitialPortalPage();
+    const workspace = new URLSearchParams(window.location.search).get("workspace");
+    if (portal) {
+      setPortalPage(portal);
+      setShowLanding(false);
+    } else if (workspace === "care") {
+      setPortalPage(null);
+      setShowLanding(false);
+    }
+  }, [auth.authenticated]);
+
+  useEffect(() => {
+    if (showLanding || portalPage !== null) {
       return;
     }
     if (runDemoOnWorkspaceOpenRef.current) {
       runDemoOnWorkspaceOpenRef.current = false;
       return;
     }
-    // If we have a sessionId from restored auth state, load the session
-    // Otherwise bootstrap a new session
     if (!sessionId) {
       void bootstrapSession();
     }
-  }, [showLanding, sessionId]);
-
-  // Restore session after Auth0 callback and on app startup
-  useEffect(() => {
-    // Check if we're coming from an Auth0 redirect (login callback)
-    const urlParams = new URLSearchParams(window.location.search);
-    const callback = urlParams.get("code") || urlParams.get("state");
-
-    if (callback && !showLanding) {
-      // Auth0 redirect callback has been handled, clear the params
-      const newUrl = window.location.pathname;
-      window.history.replaceState({}, document.title, newUrl);
-      return;
-    }
-
-    // If not authenticated and not in public demo mode, try to restore session
-    if (!auth.authenticated && !publicDemo) {
-      const restored = restoreAuthState();
-      if (restored && restored.sessionId) {
-        setSessionId(restored.sessionId);
-        void refreshSession(restored.sessionId);
-        return;
-      }
-    }
-
-    if (!sessionId && !showLanding) {
-      void bootstrapSession();
-    }
-  }, [showLanding, auth.authenticated, publicDemo, sessionId, referralReferenceId, referralStatus]);
+  }, [portalPage, showLanding, sessionId]);
 
   useEffect(() => {
     if (!auth.authenticated || publicDemo) {
@@ -526,6 +525,7 @@ function App() {
         sessionId,
         true,
         requireFamilyAuth ? auth.getAccessToken : undefined,
+        !requireFamilyAuth,
       );
       setReferralStatus(referral.status);
       setReferralReferenceId(referral.reference_id);
@@ -715,28 +715,33 @@ function App() {
   }
 
   function openCareWorkspace() {
+    updateAppRoute("care");
     setPortalPage(null);
     setShowLanding(false);
   }
 
   function openProviderPortal() {
+    updateAppRoute("provider");
     setPortalPage("provider");
     setShowLanding(false);
   }
 
   function openStaffPortal() {
+    updateAppRoute("staff");
     setPortalPage("staff");
     setShowLanding(false);
   }
 
   function openDemoWorkspace() {
     runDemoOnWorkspaceOpenRef.current = true;
+    updateAppRoute(null);
     setPortalPage(null);
     setShowLanding(false);
     void handleRunDemo();
   }
 
   function resumeFamilySession(session: ResumedSession) {
+    updateAppRoute("care");
     setPortalPage(null);
     setSessionId(session.session_id);
     setMessages([{ role: "assistant", content: session.greeting }]);
@@ -766,8 +771,25 @@ function App() {
   function returnHome() {
     handleDisableMic();
     stopSpeech();
+    updateAppRoute(null);
     setPortalPage(null);
     setShowLanding(true);
+  }
+
+  function updateAppRoute(route: "provider" | "staff" | "care" | null) {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("portal");
+    url.searchParams.delete("workspace");
+    if (route === "provider" || route === "staff") {
+      url.searchParams.set("portal", route);
+    } else if (route === "care") {
+      url.searchParams.set("workspace", route);
+    }
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${url.pathname}${url.search}${url.hash}`,
+    );
   }
 
   if (portalPage === "provider") {
@@ -788,6 +810,8 @@ function App() {
         onResumeSession={resumeFamilySession}
         allowProfileResume={!publicDemo}
         showStaffPortal={auth.authenticated && !publicDemo}
+        showSignOut={auth.authenticated}
+        onLogout={auth.logout}
       />
     );
   }
@@ -799,6 +823,9 @@ function App() {
           <span aria-hidden="true">←</span> Back to Home
         </button>
         <span>ZENKAI <i /> CARE NAVIGATOR</span>
+        {auth.authenticated ? (
+          <button type="button" onClick={auth.logout}>Sign out</button>
+        ) : null}
       </div>
       <header className="site-header">
         <div className="site-header-main">

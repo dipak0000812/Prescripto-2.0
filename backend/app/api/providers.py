@@ -189,6 +189,11 @@ def approve_provider_application(
         raise HTTPException(status_code=404, detail="Provider application not found")
     if application.status != "pending_review":
         raise HTTPException(status_code=409, detail="Application is no longer pending review")
+    if application.auth0_subject == reviewer.subject:
+        raise HTTPException(
+            status_code=403,
+            detail="You cannot approve your own provider application",
+        )
 
     provider_id = f"prov_{uuid.uuid4().hex[:20]}"
     is_demo = settings.public_demo_mode

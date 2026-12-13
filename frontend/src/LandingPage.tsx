@@ -16,6 +16,8 @@ type LandingPageProps = {
   onResumeSession: (session: ResumedSession) => void;
   allowProfileResume: boolean;
   showStaffPortal: boolean;
+  showSignOut: boolean;
+  onLogout: () => void;
 };
 
 const challenges = [
@@ -179,6 +181,8 @@ function LandingPage({
   onResumeSession,
   allowProfileResume,
   showStaffPortal,
+  showSignOut,
+  onLogout,
 }: LandingPageProps) {
   const [scrolled, setScrolled] = useState(false);
   const [previewTab, setPreviewTab] = useState("Intake");
@@ -317,6 +321,11 @@ function LandingPage({
             {showStaffPortal ? (
               <button type="button" className="nav-plain" onClick={onStaffPortal}>
                 Staff Operations
+              </button>
+            ) : null}
+            {showSignOut ? (
+              <button type="button" className="nav-plain" onClick={onLogout}>
+                Sign out
               </button>
             ) : null}
           </div>

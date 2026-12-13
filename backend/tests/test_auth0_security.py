@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from fastapi.security import HTTPAuthorizationCredentials
 from jwt.exceptions import PyJWKClientError
 
@@ -12,6 +12,7 @@ from app.security.auth0 import (
     get_family_request_principal,
     require_operator,
 )
+from app.security.session_access import set_session_access_cookie
 
 
 def _credentials() -> HTTPAuthorizationCredentials:
@@ -129,3 +130,18 @@ def test_operator_permission_allows_authorized_staff() -> None:
     )
 
     assert require_operator(principal) == principal
+
+
+@pytest.mark.parametrize("app_env", ["production", "Production", " production "])
+def test_production_session_cookie_is_secure_for_normalized_environment(
+    app_env: str,
+) -> None:
+    response = Response()
+    set_session_access_cookie(
+        response,
+        session_id="session-1",
+        token="session-token",
+        settings=Settings(app_env=app_env),
+    )
+
+    assert "secure" in response.headers["set-cookie"].lower()

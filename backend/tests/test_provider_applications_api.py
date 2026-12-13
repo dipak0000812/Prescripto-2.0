@@ -90,6 +90,10 @@ def test_provider_application_requires_manual_approval_before_listing(
     assert len(client.get("/admin/provider-applications").json()) == 1
     assert len(client.get("/provider-applications/mine").json()) == 1
 
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="auth0|independent-reviewer",
+        permissions=frozenset({"manage:providers"}),
+    )
     approved = client.post(
         f"/admin/provider-applications/{application['id']}/approve",
         json={"verification_notes": "License checked against the issuing council register."},
@@ -162,6 +166,41 @@ def test_provider_applicant_can_only_read_own_application(
     app.dependency_overrides[get_current_principal] = lambda: another_provider
     assert client.get("/provider-applications/mine").json() == []
     assert client.get("/admin/providers").status_code == 403
+    assert (
+        client.post(
+            f"/admin/provider-applications/{submitted.json()['id']}/approve",
+            json={"verification_notes": "This user is not an authorized reviewer."},
+        ).status_code
+        == 403
+    )
+
+
+def test_provider_cannot_approve_own_application(
+    client: TestClient,
+    application_payload: dict,
+) -> None:
+    applicant_and_reviewer = AuthPrincipal(
+        subject="auth0|provider-one",
+        permissions=frozenset({"submit:provider_application", "manage:providers"}),
+    )
+    app.dependency_overrides[get_current_principal] = lambda: applicant_and_reviewer
+    application = client.post("/provider-applications", json=application_payload).json()
+
+    own_approval = client.post(
+        f"/admin/provider-applications/{application['id']}/approve",
+        json={"verification_notes": "License checked against the issuing council register."},
+    )
+    assert own_approval.status_code == 403
+
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="auth0|independent-reviewer",
+        permissions=frozenset({"manage:providers"}),
+    )
+    reviewed_by_another_user = client.post(
+        f"/admin/provider-applications/{application['id']}/approve",
+        json={"verification_notes": "License checked against the issuing council register."},
+    )
+    assert reviewed_by_another_user.status_code == 200
 
 
 def test_evaluation_approval_does_not_mark_application_as_verified(
@@ -170,8 +209,8 @@ def test_evaluation_approval_does_not_mark_application_as_verified(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
-        subject="demo-reviewer",
-        permissions=frozenset({"manage:providers", "submit:provider_application"}),
+        subject="demo-applicant",
+        permissions=frozenset({"submit:provider_application"}),
     )
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("PUBLIC_DEMO_MODE", "true")
@@ -181,6 +220,10 @@ def test_evaluation_approval_does_not_mark_application_as_verified(
     assert submitted.status_code == 201
     application_id = submitted.json()["id"]
 
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="demo-reviewer",
+        permissions=frozenset({"manage:providers"}),
+    )
     approved = client.post(
         f"/admin/provider-applications/{application_id}/approve",
         json={"verification_notes": "Demo-only approval; details not independently verified."},
@@ -190,6 +233,10 @@ def test_evaluation_approval_does_not_mark_application_as_verified(
     assert provider["verification_status"] == "demo"
     assert provider["verified_at"] is None
 
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="demo-applicant",
+        permissions=frozenset({"submit:provider_application"}),
+    )
     application_payload["contact_phone"] = "9876543210"
     application_payload["profile"]["address"]["postal_code"] = "12345"
     response = client.post("/provider-applications", json=application_payload)

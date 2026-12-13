@@ -240,13 +240,18 @@ async function authorizedFetch(
   path: string,
   getAccessToken?: GetAccessToken,
   init: RequestInit = {},
+  options: { allowAnonymous?: boolean } = {},
 ): Promise<Response> {
   const headers = new Headers(init.headers);
+  headers.delete("Authorization");
   if (getAccessToken) {
     const token = await getAccessToken();
-    if (token) {
-      headers.set("Authorization", `Bearer ${token}`);
+    if (!token) {
+      throw new Error("Unable to acquire an access token. Sign in again and retry.");
     }
+    headers.set("Authorization", `Bearer ${token}`);
+  } else if (!options.allowAnonymous) {
+    throw new Error("Authentication is required for this request.");
   }
   return fetch(`${API_BASE}${path}`, { ...init, headers });
 }
@@ -397,7 +402,7 @@ export async function getSession(sessionId: string): Promise<SessionDetail> {
 }
 
 export async function getFamilyCareRequests(
-  getAccessToken?: GetAccessToken,
+  getAccessToken: GetAccessToken,
 ): Promise<FamilyCareRequestItem[]> {
   const response = await authorizedFetch("/family/requests", getAccessToken);
   if (!response.ok) {
@@ -408,7 +413,7 @@ export async function getFamilyCareRequests(
 
 export async function withdrawFamilyCareRequest(
   referenceId: string,
-  getAccessToken?: GetAccessToken,
+  getAccessToken: GetAccessToken,
 ): Promise<FamilyCareRequestItem> {
   const response = await authorizedFetch(
     `/family/requests/${referenceId}/withdraw`,
@@ -421,8 +426,11 @@ export async function withdrawFamilyCareRequest(
   return response.json();
 }
 
-export async function getOperatorSession(sessionId: string): Promise<OperatorSession> {
-  const response = await fetch(`${API_BASE}/operator/sessions/${sessionId}`);
+export async function getOperatorSession(
+  sessionId: string,
+  getAccessToken: GetAccessToken,
+): Promise<OperatorSession> {
+  const response = await authorizedFetch(`/operator/sessions/${sessionId}`, getAccessToken);
   if (!response.ok) {
     throw new Error("Failed to load operator view");
   }
@@ -465,6 +473,7 @@ export async function confirmReferral(
   sessionId: string,
   shareConsent: boolean,
   getAccessToken?: GetAccessToken,
+  allowAnonymous = false,
 ): Promise<{ status: string; reference_id: string }> {
   const response = await authorizedFetch(
     `/sessions/${sessionId}/confirm-referral`,
@@ -475,6 +484,7 @@ export async function confirmReferral(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ share_consent: shareConsent }),
     },
+    { allowAnonymous },
   );
   if (!response.ok) {
     throw new Error(await apiErrorMessage(response, "Failed to confirm referral"));
@@ -592,31 +602,9 @@ export async function deleteSavedFamilyProfiles(resumeToken: string): Promise<nu
   return result.deleted;
 }
 
-export function restoreAuthState() {
-  try {
-    if (typeof window === "undefined") return null;
-    const stored = localStorage.getItem("zenkai_auth_state");
-    if (!stored) return null;
-    const state = JSON.parse(stored);
-    if (!stored || !state.authenticated || !state.timestamp) return null;
-    const now = Date.now();
-    const storedTime = typeof state.timestamp === "number" ? state.timestamp : 0;
-    if (now - storedTime < 30 * 60 * 1000) {
-      return {
-        authenticated: state.authenticated,
-        userName: state.userName,
-        sessionId: state.sessionId,
-      };
-    }
-    return null;
-  } catch (e) {
-    return null;
-  }
-}
-
 export async function submitUserProviderRequest(
   payload: UserProviderRequestRequest,
-  getAccessToken?: GetAccessToken,
+  getAccessToken: GetAccessToken,
 ): Promise<UserProviderRequestResponse> {
   const response = await authorizedFetch(
     "/family/requests/submit-to-provider",
@@ -635,7 +623,7 @@ export async function submitUserProviderRequest(
 
 export async function submitProviderApplication(
   application: ProviderApplicationSubmission,
-  getAccessToken?: GetAccessToken,
+  getAccessToken: GetAccessToken,
 ): Promise<ProviderApplication> {
   const response = await authorizedFetch("/provider-applications", getAccessToken, {
     method: "POST",
@@ -649,7 +637,7 @@ export async function submitProviderApplication(
 }
 
 export async function getMyProviderApplications(
-  getAccessToken?: GetAccessToken,
+  getAccessToken: GetAccessToken,
 ): Promise<ProviderApplication[]> {
   const response = await authorizedFetch("/provider-applications/mine", getAccessToken);
   if (!response.ok) {
@@ -659,7 +647,7 @@ export async function getMyProviderApplications(
 }
 
 export async function getAdminProviderApplications(
-  getAccessToken?: GetAccessToken,
+  getAccessToken: GetAccessToken,
 ): Promise<ProviderApplication[]> {
   const response = await authorizedFetch("/admin/provider-applications", getAccessToken);
   if (!response.ok) {
@@ -669,7 +657,7 @@ export async function getAdminProviderApplications(
 }
 
 export async function getStaffAccess(
-  getAccessToken?: GetAccessToken,
+  getAccessToken: GetAccessToken,
 ): Promise<{ permissions: string[] }> {
   const response = await authorizedFetch("/admin/access", getAccessToken);
   if (!response.ok) {
@@ -682,7 +670,7 @@ export async function reviewProviderApplication(
   id: string,
   action: "approve" | "reject",
   notes: string,
-  getAccessToken?: GetAccessToken,
+  getAccessToken: GetAccessToken,
 ): Promise<ProviderApplication> {
   const response = await authorizedFetch(
     `/admin/provider-applications/${id}/${action}`,
@@ -702,7 +690,7 @@ export async function reviewProviderApplication(
 }
 
 export async function getAdminProviders(
-  getAccessToken?: GetAccessToken,
+  getAccessToken: GetAccessToken,
 ): Promise<ProviderListing[]> {
   const response = await authorizedFetch("/admin/providers", getAccessToken);
   if (!response.ok) {
@@ -714,7 +702,7 @@ export async function getAdminProviders(
 export async function deactivateProvider(
   id: string,
   reason: string,
-  getAccessToken?: GetAccessToken,
+  getAccessToken: GetAccessToken,
 ): Promise<ProviderListing> {
   const response = await authorizedFetch(`/admin/providers/${id}/deactivate`, getAccessToken, {
     method: "POST",
@@ -728,8 +716,8 @@ export async function deactivateProvider(
 }
 
 export async function getAdminReferrals(
-  status = "pending_operator_review",
-  getAccessToken?: GetAccessToken,
+  status: string,
+  getAccessToken: GetAccessToken,
 ): Promise<ReferralQueueItem[]> {
   const query = new URLSearchParams({ status });
   const response = await authorizedFetch(`/admin/referrals?${query}`, getAccessToken);
@@ -740,7 +728,7 @@ export async function getAdminReferrals(
 }
 
 export async function getAssignableReferralProviders(
-  getAccessToken?: GetAccessToken,
+  getAccessToken: GetAccessToken,
 ): Promise<ReferralProviderOption[]> {
   const response = await authorizedFetch("/admin/referrals/providers", getAccessToken);
   if (!response.ok) {
@@ -753,7 +741,7 @@ export async function assignAdminReferral(
   id: string,
   provider_id: string,
   notes: string,
-  getAccessToken?: GetAccessToken,
+  getAccessToken: GetAccessToken,
 ): Promise<ReferralQueueItem> {
   const response = await authorizedFetch(`/admin/referrals/${id}/assign`, getAccessToken, {
     method: "POST",
@@ -769,7 +757,7 @@ export async function assignAdminReferral(
 export async function sendAdminReferral(
   id: string,
   notes: string,
-  getAccessToken?: GetAccessToken,
+  getAccessToken: GetAccessToken,
 ): Promise<ReferralQueueItem> {
   const response = await authorizedFetch(`/admin/referrals/${id}/send`, getAccessToken, {
     method: "POST",
@@ -786,7 +774,7 @@ export async function updateAdminReferral(
   id: string,
   status: string,
   notes: string,
-  getAccessToken?: GetAccessToken,
+  getAccessToken: GetAccessToken,
 ): Promise<ReferralQueueItem> {
   const response = await authorizedFetch(`/admin/referrals/${id}/status`, getAccessToken, {
     method: "POST",
@@ -800,7 +788,7 @@ export async function updateAdminReferral(
 }
 
 export async function getProviderReferrals(
-  getAccessToken?: GetAccessToken,
+  getAccessToken: GetAccessToken,
 ): Promise<ProviderReferralItem[]> {
   const response = await authorizedFetch("/provider/referrals", getAccessToken);
   if (!response.ok) {
@@ -813,7 +801,7 @@ export async function respondToProviderReferral(
   id: string,
   status: "provider_accepted" | "provider_declined",
   responseText: string,
-  getAccessToken?: GetAccessToken,
+  getAccessToken: GetAccessToken,
 ): Promise<ProviderReferralItem> {
   const response = await authorizedFetch(`/provider/referrals/${id}/respond`, getAccessToken, {
     method: "POST",
