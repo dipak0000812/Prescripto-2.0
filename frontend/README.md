@@ -7,7 +7,7 @@ React + Vite + TypeScript chat UI for the Zenkai elder-care navigation agent.
 Full project docs live in the repo root:
 
 - [docs/README.md](../docs/README.md) — documentation index
-- [docs/getting-started.md](../docs/getting-started.md) — run locally
+- [docs/quick-start.md](../docs/quick-start.md) — run locally
 - [docs/api.md](../docs/api.md) — backend API
 
 ## Local development
