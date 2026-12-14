@@ -23,6 +23,7 @@ from app.api.family_requests import router as family_requests_router
 from app.api.notifications import router as notifications_router
 from app.api.operator import router as operator_router
 from app.api.provider_referrals import router as provider_referrals_router
+from app.api.provider_requests import router as provider_requests_router
 from app.api.providers import admin_router as provider_admin_router
 from app.api.providers import providers_router
 from app.api.providers import router as provider_applications_router
@@ -156,6 +157,7 @@ app.include_router(saved_profile_session_router)
 app.include_router(demo_router)
 app.include_router(operator_router)
 app.include_router(provider_referrals_router)
+app.include_router(provider_requests_router)
 app.include_router(provider_applications_router)
 app.include_router(providers_router)
 app.include_router(provider_admin_router)
