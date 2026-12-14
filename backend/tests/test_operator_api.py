@@ -14,6 +14,7 @@ from app.security.auth0 import AuthPrincipal, get_current_principal
 def client(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("DATABASE_URL", "sqlite+pysqlite:///:memory:")
     monkeypatch.setenv("ENABLE_OLLAMA", "false")
+    monkeypatch.setenv("PUBLIC_DEMO_MODE", "true")
     clear_settings_cache()
 
     engine = create_engine(

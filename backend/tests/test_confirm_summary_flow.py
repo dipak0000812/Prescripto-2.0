@@ -18,6 +18,8 @@ from app.services.provider_loader import load_providers_from_seed
 def db_session(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("DATABASE_URL", "sqlite+pysqlite:///:memory:")
     monkeypatch.setenv("ENABLE_OLLAMA", "false")
+    monkeypatch.setenv("PUBLIC_DEMO_MODE", "true")
+    monkeypatch.setenv("ZENKAI_DEPLOYMENT_MODE", "evaluation")
     clear_settings_cache()
 
     engine = create_engine(

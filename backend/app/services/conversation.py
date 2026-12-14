@@ -163,9 +163,10 @@ def _populate_provider_matches(
             rationale=recommendation.rationale,
         )
     )
+    runtime_settings = get_settings()
     providers = list_provider_records(
         db,
-        include_demo=not get_settings().is_real_deployment,
+        include_demo=runtime_settings.public_demo_mode and not runtime_settings.is_real_deployment,
     )
     active_provider_rows = db.query(ProviderRecordORM).filter_by(is_active=True).all()
     provider_statuses = {row.id: row.verification_status for row in active_provider_rows}

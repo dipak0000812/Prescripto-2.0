@@ -122,7 +122,7 @@ class Settings(BaseSettings):
 
     @property
     def should_seed_demo_providers(self) -> bool:
-        return self.seed_demo_providers and not self.is_real_deployment
+        return self.seed_demo_providers and self.public_demo_mode and not self.is_real_deployment
 
     @property
     def twilio_verification_configured(self) -> bool:
