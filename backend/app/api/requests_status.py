@@ -2,6 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db_session
@@ -13,8 +14,11 @@ DbSession = Annotated[Session, Depends(get_db_session)]
 
 _PUBLIC_STATUS_MAP = {
     "provider_accepted": "accepted",
+    "accepted_by_provider": "accepted",
     "accepted": "accepted",
     "provider_declined": "rejected",
+    "rejected_by_provider": "rejected",
+    "rejected_by_admin": "rejected",
     "rejected": "rejected",
     "cancelled": "withdrawn",
     "withdrawn": "withdrawn",
@@ -22,11 +26,15 @@ _PUBLIC_STATUS_MAP = {
 
 
 class RequestTimelineEntry(BaseModel):
+    event: str | None = None
     status: str
+    actor_role: str | None = None
+    note: str | None = None
     timestamp: str
 
 
 class RequestTrackingResponse(BaseModel):
+    request_code: str | None = None
     tracking_code: str
     status: str
     raw_status: str
@@ -47,10 +55,19 @@ def get_request_status(
     db: DbSession,
     code: str = Query(min_length=4, max_length=32),
 ) -> RequestTrackingResponse:
-    """Look up non-PII status and timeline for a single referral tracking code."""
+    """Look up non-PII status and timeline for a permanent ZK request ID or tracking code."""
     request_status_rate_limiter.check(client_ip_from_request(request))
     normalized = code.strip().upper()
-    referral = db.query(ReferralRecordORM).filter_by(tracking_code=normalized).one_or_none()
+    referral = (
+        db.query(ReferralRecordORM)
+        .filter(
+            or_(
+                ReferralRecordORM.request_code == normalized,
+                ReferralRecordORM.tracking_code == normalized,
+            )
+        )
+        .one_or_none()
+    )
     if referral is None or referral.status == "awaiting_confirmation":
         raise HTTPException(status_code=404, detail="Care request tracking code not found")
 
@@ -63,7 +80,14 @@ def get_request_status(
     )
     timeline = [
         RequestTimelineEntry(
+            event=event.event,
             status=_public_status(event.to_status),
+            actor_role=event.actor_role or event.actor_type,
+            note=(
+                None
+                if (event.actor_role or event.actor_type) in {"patient", "family"}
+                else event.notes
+            ),
             timestamp=event.created_at.isoformat(),
         )
         for event in events
@@ -71,13 +95,15 @@ def get_request_status(
     if not timeline:
         timeline = [
             RequestTimelineEntry(
+                event=referral.status,
                 status=_public_status(referral.status),
                 timestamp=referral.updated_at.isoformat(),
             )
         ]
 
     return RequestTrackingResponse(
-        tracking_code=normalized,
+        request_code=referral.request_code,
+        tracking_code=referral.tracking_code or normalized,
         status=_public_status(referral.status),
         raw_status=referral.status,
         provider_name=provider.name if provider is not None else None,

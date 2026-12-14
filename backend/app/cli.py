@@ -71,6 +71,21 @@ def create_user(
         return f"Created user {normalized_email} with role={role}"
 
 
+def create_admin(
+    *,
+    email: str,
+    full_name: str = "System Administrator",
+    password: str,
+) -> str:
+    """Create or promote a local Zenkai admin user."""
+    return create_user(
+        email=email,
+        full_name=full_name,
+        role=ADMIN_ROLE,
+        password=password,
+    )
+
+
 def _ensure_seed_user(
     db,
     *,
@@ -495,6 +510,11 @@ def main() -> None:
     user_cmd.add_argument("--name", default="System Administrator")
     user_cmd.add_argument("--role", default=ADMIN_ROLE, choices=ALLOWED_CLI_ROLES)
 
+    admin_cmd = subparsers.add_parser("create-admin", help="Create a local admin account")
+    admin_cmd.add_argument("--email", required=True)
+    admin_cmd.add_argument("--name", default="System Administrator")
+    admin_cmd.add_argument("--password", default=None)
+
     seed_cmd = subparsers.add_parser(
         "seed-dev",
         help="Seed sample local providers and referrals (requires ZENKAI_DEPLOYMENT_MODE=local)",
@@ -508,6 +528,14 @@ def main() -> None:
         if password != confirm:
             raise SystemExit("Passwords do not match")
         print(create_user(email=args.email, full_name=args.name, role=args.role, password=password))
+    elif args.command == "create-admin":
+        password = args.password
+        if not password:
+            password = getpass.getpass("Password (min 8 characters): ")
+            confirm = getpass.getpass("Confirm password: ")
+            if password != confirm:
+                raise SystemExit("Passwords do not match")
+        print(create_admin(email=args.email, full_name=args.name, password=password))
     elif args.command == "seed-dev":
         try:
             print(seed_dev(admin_password=args.admin_password))

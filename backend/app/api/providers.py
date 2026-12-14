@@ -1,8 +1,9 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -27,6 +28,7 @@ from app.db.tables import (
 from app.models.provider import ProviderRecord, ProviderReferral
 from app.security.auth0 import AuthPrincipal, require_permission
 from app.services.audit import record_audit_event
+from app.services.availability import check_provider_availability
 from app.services.events import event_broker, publish_admin_event
 from app.services.notifications import (
     NotificationDeliveryError,
@@ -471,3 +473,182 @@ def deactivate_provider(
     )
     db.flush()
     return _provider_listing_response(provider)
+
+
+class PublicProviderResponse(BaseModel):
+    id: str
+    name: str
+    provider_type: str
+    bio: str | None
+    city: str
+    state: str
+    postal_code: str
+    street: str | None = None
+    service_area_km: float
+    service_areas: list[str]
+    care_levels: list[str]
+    supports: dict[str, bool]
+    pricing: dict[str, int]
+    payment_options: list[str]
+    languages: list[str]
+    amenities: list[str]
+    verified: bool
+    verification_status: str
+    contact_email: str | None = None
+    website: str | None = None
+    capacity: int
+    active_bookings: int
+    availability_status: str
+    booked_until: str | None = None
+    notes: str | None = None
+
+
+def _public_provider_payload(
+    db: Session,
+    row: ProviderRecordORM,
+    *,
+    settings: Settings,
+    start_date: date,
+    end_date: date | None,
+) -> PublicProviderResponse:
+    profile = ProviderRecord.model_validate(row.payload_json)
+    contact = row.contact_json or {}
+    if settings.enable_availability_checks:
+        availability = check_provider_availability(
+            db,
+            provider=row,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        avail_status = availability.availability_status
+        booked_until = availability.booked_until.isoformat() if availability.booked_until else None
+        active_bookings = availability.active_bookings
+        capacity = availability.capacity
+    else:
+        avail_status = "available"
+        booked_until = None
+        active_bookings = 0
+        capacity = max(1, int(row.capacity or 1))
+    areas = list(row.service_areas_json or ([profile.address.city] if profile.address.city else []))
+    return PublicProviderResponse(
+        id=row.id,
+        name=row.name,
+        provider_type=row.provider_type,
+        bio=row.bio or profile.notes,
+        city=profile.address.city,
+        state=profile.address.state,
+        postal_code=profile.address.postal_code,
+        street=profile.address.street,
+        service_area_km=profile.service_area_km,
+        service_areas=areas,
+        care_levels=profile.care_levels,
+        supports=profile.supports.model_dump(mode="json"),
+        pricing=profile.pricing.model_dump(mode="json"),
+        payment_options=profile.payment_options,
+        languages=profile.languages,
+        amenities=profile.amenities,
+        verified=row.verification_status == "verified",
+        verification_status=row.verification_status,
+        contact_email=contact.get("email") if row.verification_status == "verified" else None,
+        website=contact.get("website"),
+        capacity=capacity,
+        active_bookings=active_bookings,
+        availability_status=avail_status,
+        booked_until=booked_until,
+        notes=profile.notes,
+    )
+
+
+@providers_router.get("/public", response_model=list[PublicProviderResponse])
+def list_public_providers(
+    db: DbSession,
+    settings: SettingsDep,
+    q: Annotated[str | None, Query()] = None,
+    city: Annotated[str | None, Query()] = None,
+    care_type: Annotated[str | None, Query()] = None,
+    start_date: Annotated[date | None, Query()] = None,
+    end_date: Annotated[date | None, Query()] = None,
+) -> list[PublicProviderResponse]:
+    """Search active verified providers publicly (plus evaluation demo listings when enabled)."""
+    allowed_statuses = (
+        ("verified", "demo")
+        if (settings.public_demo_mode and not settings.is_real_deployment)
+        else ("verified",)
+    )
+    rows = (
+        db.query(ProviderRecordORM)
+        .filter(
+            ProviderRecordORM.is_active.is_(True),
+            ProviderRecordORM.verification_status.in_(allowed_statuses),
+        )
+        .order_by(ProviderRecordORM.name.asc())
+        .all()
+    )
+    target_start = start_date or datetime.now(UTC).date()
+    target_end = end_date or target_start
+    clean_q = (q or "").strip().lower()
+    clean_city = (city or "").strip().lower()
+    clean_care_type = (care_type or "").strip().lower()
+
+    results: list[PublicProviderResponse] = []
+    for row in rows:
+        item = _public_provider_payload(
+            db,
+            row,
+            settings=settings,
+            start_date=target_start,
+            end_date=target_end,
+        )
+        if (
+            clean_city
+            and clean_city not in item.city.lower()
+            and not any(clean_city in area.lower() for area in item.service_areas)
+        ):
+            continue
+        if clean_care_type and clean_care_type != item.provider_type.lower():
+            continue
+        if clean_q:
+            haystack = " ".join(
+                [
+                    item.name,
+                    item.bio or "",
+                    item.city,
+                    item.state,
+                    item.postal_code,
+                    item.provider_type,
+                    *item.service_areas,
+                    *item.care_levels,
+                ]
+            ).lower()
+            if clean_q not in haystack:
+                continue
+        results.append(item)
+    return results
+
+
+@providers_router.get("/{provider_id}/public", response_model=PublicProviderResponse)
+def read_public_provider_profile(
+    provider_id: str,
+    db: DbSession,
+    settings: SettingsDep,
+    start_date: Annotated[date | None, Query()] = None,
+    end_date: Annotated[date | None, Query()] = None,
+) -> PublicProviderResponse:
+    """Read a verified public provider profile, services, contact email, and availability."""
+    allowed_statuses = (
+        {"verified", "demo"}
+        if (settings.public_demo_mode and not settings.is_real_deployment)
+        else {"verified"}
+    )
+    row = db.get(ProviderRecordORM, provider_id)
+    if row is None or not row.is_active or row.verification_status not in allowed_statuses:
+        raise HTTPException(status_code=404, detail="Provider not found")
+    target_start = start_date or datetime.now(UTC).date()
+    target_end = end_date or target_start
+    return _public_provider_payload(
+        db,
+        row,
+        settings=settings,
+        start_date=target_start,
+        end_date=target_end,
+    )

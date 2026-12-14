@@ -26,6 +26,7 @@ from app.api.providers import admin_router as provider_admin_router
 from app.api.providers import providers_router
 from app.api.providers import router as provider_applications_router
 from app.api.referrals import router as referral_admin_router
+from app.api.requests import router as requests_router
 from app.api.requests_status import router as requests_status_router
 from app.api.sessions import router as sessions_router
 from app.api.staff_access import router as staff_access_router
@@ -158,6 +159,7 @@ app.include_router(providers_router)
 app.include_router(provider_admin_router)
 app.include_router(referral_admin_router)
 app.include_router(requests_status_router)
+app.include_router(requests_router)
 app.include_router(events_router)
 app.include_router(staff_access_router)
 app.include_router(twilio_router)

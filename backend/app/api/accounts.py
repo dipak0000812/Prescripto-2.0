@@ -69,6 +69,26 @@ class SignupRequest(BaseModel):
         return cleaned
 
 
+class PatientSignupRequest(BaseModel):
+    email: str = Field(..., max_length=320)
+    password: str = Field(..., min_length=8, max_length=128)
+    full_name: str = Field(..., min_length=2, max_length=255)
+    role: Literal["patient"] = "patient"
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        return _normalize_email(value)
+
+    @field_validator("full_name")
+    @classmethod
+    def validate_full_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Provide your full name")
+        return cleaned
+
+
 class LoginRequest(BaseModel):
     email: str = Field(..., max_length=320)
     password: str = Field(..., min_length=1, max_length=128)
@@ -238,6 +258,41 @@ def _profile_cipher(settings: Settings) -> Fernet:
     return Fernet(settings.family_profile_encryption_key.strip().encode())
 
 
+def _register_user_with_role(
+    *,
+    email: str,
+    password: str,
+    full_name: str,
+    role: str,
+    response: Response,
+    db: Session,
+    settings: Settings,
+) -> AuthTokenResponse:
+    existing = db.query(UserRecordORM).filter(UserRecordORM.email == email).first()
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="An account with this email already exists",
+        )
+
+    user = UserRecordORM(
+        auth0_subject=f"local|{uuid.uuid4()}",
+        email=email,
+        display_name=full_name,
+        roles_json=[role],
+        password_hash=hash_password(password),
+        is_active=True,
+    )
+    db.add(user)
+    db.flush()
+    return _issue_session_response(
+        db=db,
+        user=user,
+        response=response,
+        settings=settings,
+    )
+
+
 @auth_router.post(
     "/signup",
     response_model=AuthTokenResponse,
@@ -249,27 +304,35 @@ def signup(
     db: DbSession,
     settings: SettingsDep,
 ) -> AuthTokenResponse:
-    existing = db.query(UserRecordORM).filter(UserRecordORM.email == payload.email).first()
-    if existing is not None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="An account with this email already exists",
-        )
-
-    user = UserRecordORM(
-        auth0_subject=f"local|{uuid.uuid4()}",
+    return _register_user_with_role(
         email=payload.email,
-        display_name=payload.full_name,
-        roles_json=[payload.role],
-        password_hash=hash_password(payload.password),
-        is_active=True,
-    )
-    db.add(user)
-    db.flush()
-    return _issue_session_response(
-        db=db,
-        user=user,
+        password=payload.password,
+        full_name=payload.full_name,
+        role=payload.role,
         response=response,
+        db=db,
+        settings=settings,
+    )
+
+
+@auth_router.post(
+    "/patient/signup",
+    response_model=AuthTokenResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def patient_signup(
+    payload: PatientSignupRequest,
+    response: Response,
+    db: DbSession,
+    settings: SettingsDep,
+) -> AuthTokenResponse:
+    return _register_user_with_role(
+        email=payload.email,
+        password=payload.password,
+        full_name=payload.full_name,
+        role=payload.role,
+        response=response,
+        db=db,
         settings=settings,
     )
 
