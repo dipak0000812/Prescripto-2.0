@@ -196,6 +196,7 @@ def notify_next_waitlisted_user(
         create_in_app_notification(
             db,
             recipient_subject=entry.user_subject,
+            recipient_role="patient",
             notification_type="waitlist_opening",
             title=f"Slot opened for {provider.name}",
             body=(

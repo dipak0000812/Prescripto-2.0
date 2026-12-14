@@ -144,6 +144,8 @@ async def lifespan(app: FastAPI):
     if (
         runtime_settings.enable_email_notifications
         and runtime_settings.app_env.strip().lower() != "test"
+        and ":memory:" not in runtime_settings.database_url
+        and not app.dependency_overrides
     ):
         notification_task = asyncio.create_task(_notification_worker())
     if (

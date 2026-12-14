@@ -33,8 +33,13 @@ class NotificationItem(BaseModel):
     title: str
     body: str
     resource_id: str | None
+    recipient_role: str | None = None
     read_at: str | None
     created_at: str
+
+
+class ReadAllNotificationsResponse(BaseModel):
+    updated: int
 
 
 class NotificationList(BaseModel):
@@ -49,6 +54,7 @@ def _notification_item(record: InAppNotificationRecordORM) -> NotificationItem:
         title=record.title,
         body=record.body,
         resource_id=record.resource_id,
+        recipient_role=record.recipient_role,
         read_at=record.read_at.isoformat() if record.read_at else None,
         created_at=record.created_at.isoformat(),
     )
@@ -92,8 +98,27 @@ def mark_notification_read(
         raise HTTPException(status_code=404, detail="Notification not found")
     if record.read_at is None:
         record.read_at = datetime.now(UTC)
-        db.flush()
+        db.commit()
     return _notification_item(record)
+
+
+@router.patch("/read-all", response_model=ReadAllNotificationsResponse)
+def mark_all_notifications_read(
+    db: DbSession,
+    principal: NotificationPrincipal,
+) -> ReadAllNotificationsResponse:
+    """Mark all unread notifications for the authenticated user as read."""
+    now = datetime.now(UTC)
+    unread_rows = (
+        db.query(InAppNotificationRecordORM)
+        .filter_by(recipient_subject=principal.subject, read_at=None)
+        .all()
+    )
+    for row in unread_rows:
+        row.read_at = now
+    if unread_rows:
+        db.commit()
+    return ReadAllNotificationsResponse(updated=len(unread_rows))
 
 
 @router.get("/stream")
@@ -122,6 +147,7 @@ async def stream_notifications(
         permissions=principal.permissions,
         queue=queue,
         loop=loop,
+        allowed_types=frozenset({"notification"}),
     )
 
     async def events():

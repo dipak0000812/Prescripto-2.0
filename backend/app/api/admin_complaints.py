@@ -211,6 +211,7 @@ def contact_complaint_user(
     create_in_app_notification(
         db,
         recipient_subject=recipient_subject,
+        recipient_role="patient",
         notification_type="complaint_message",
         title=f"Coordinator message on {req_ref}",
         body=payload.message,
@@ -303,6 +304,7 @@ def resolve_admin_complaint(
     create_in_app_notification(
         db,
         recipient_subject=recipient_subject,
+        recipient_role="patient",
         notification_type="complaint_resolved",
         title=f"Complaint {payload.status} for {req_ref}",
         body=payload.note,

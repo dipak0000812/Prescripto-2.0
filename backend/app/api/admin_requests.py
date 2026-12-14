@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import UTC, date, datetime
 from typing import Annotated
 
@@ -15,6 +16,7 @@ from app.db.tables import (
     ProviderApplicationRecordORM,
     ProviderRecordORM,
     ReferralRecordORM,
+    UserRecordORM,
 )
 from app.security.auth0 import (
     VIEW_ADMIN_DASHBOARD,
@@ -31,7 +33,13 @@ from app.services.availability import (
     publish_waitlist_notifications,
 )
 from app.services.events import event_broker, publish_admin_event
-from app.services.notifications import create_in_app_notification, notify_users_with_roles
+from app.services.notifications import (
+    NotificationDeliveryError,
+    create_in_app_notification,
+    enqueue_notification,
+    notify_provider_of_new_request,
+    notify_users_with_roles,
+)
 from app.services.tracking import record_request_event
 
 router = APIRouter(prefix="/admin/requests", tags=["admin requests"])
@@ -130,6 +138,28 @@ def _approved_provider_subject(db: Session, provider_id: str) -> str | None:
         return app_row.auth0_subject
     provider = db.get(ProviderRecordORM, provider_id)
     return provider.user_id if provider is not None else None
+
+
+def _resolve_patient_email(db: Session, referral: ReferralRecordORM) -> str | None:
+    if referral.patient_email:
+        return referral.patient_email
+    if not referral.family_auth0_subject:
+        return None
+    user = db.get(UserRecordORM, referral.family_auth0_subject)
+    return user.email if user is not None else None
+
+
+def _resolve_provider_email(db: Session, provider: ProviderRecordORM) -> str | None:
+    contact = provider.contact_json or {}
+    if isinstance(contact.get("email"), str) and contact["email"].strip():
+        return str(contact["email"]).strip()
+    app_row = (
+        db.query(ProviderApplicationRecordORM)
+        .filter_by(provider_id=provider.id, status="approved")
+        .order_by(ProviderApplicationRecordORM.created_at.desc())
+        .first()
+    )
+    return app_row.contact_email if app_row is not None else None
 
 
 @router.get("")
@@ -437,12 +467,14 @@ def approve_admin_request(
             metadata={"provider_id": provider.id},
         )
 
+        req_ref = referral.request_code or referral.tracking_code or referral.id
         if referral.family_auth0_subject:
             create_in_app_notification(
                 db,
                 recipient_subject=referral.family_auth0_subject,
+                recipient_role="patient",
                 notification_type="request_admin_approved",
-                title=f"Request {referral.request_code or referral.tracking_code} approved",
+                title=f"Request {req_ref} approved",
                 body=f"Your request was approved and sent to {provider.name}.",
                 resource_id=referral.id,
             )
@@ -451,11 +483,37 @@ def approve_admin_request(
             create_in_app_notification(
                 db,
                 recipient_subject=provider_subject,
+                recipient_role="provider",
                 notification_type="new_provider_referral",
-                title=f"New care request {referral.request_code or referral.tracking_code}",
+                title=f"New care request {req_ref}",
                 body="An administrator approved a care request for your organization.",
                 resource_id=referral.id,
             )
+        patient_email = _resolve_patient_email(db, referral)
+        if patient_email:
+            with suppress(NotificationDeliveryError):
+                enqueue_notification(
+                    db,
+                    settings=settings,
+                    recipient=patient_email,
+                    subject=f"Care request {req_ref} sent to {provider.name}",
+                    text=(
+                        f"Your care request {req_ref} was verified by an administrator and sent to "
+                        f"{provider.name}."
+                    ),
+                )
+        provider_email = _resolve_provider_email(db, provider)
+        if provider_email:
+            with suppress(NotificationDeliveryError):
+                notify_provider_of_new_request(
+                    db,
+                    settings=settings,
+                    provider_email=provider_email,
+                    provider_name=provider.name,
+                    referral_id=req_ref,
+                    family_name=referral.patient_name,
+                    care_summary=referral.care_summary or "Approved family care request.",
+                )
 
         result = serialize_care_request(db, referral, settings=settings)
         db.commit()
@@ -481,15 +539,21 @@ def approve_admin_request(
             user_ids={referral.family_auth0_subject},
         )
     if provider_subject:
+        event_payload = {
+            "referral_id": referral.id,
+            "request_code": referral.request_code,
+            "tracking_code": referral.tracking_code,
+            "provider_id": provider.id,
+            "status": "sent_to_provider",
+        }
+        event_broker.publish_sync(
+            event_type="request_admin_decided",
+            data=event_payload,
+            user_ids={provider_subject},
+        )
         event_broker.publish_sync(
             event_type="new_referral",
-            data={
-                "referral_id": referral.id,
-                "request_code": referral.request_code,
-                "tracking_code": referral.tracking_code,
-                "provider_id": provider.id,
-                "status": "sent_to_provider",
-            },
+            data=event_payload,
             user_ids={provider_subject},
         )
     return result
@@ -539,15 +603,27 @@ def reject_admin_request(
         target_id=referral.id,
         notes=payload.reason,
     )
+    req_ref = referral.request_code or referral.tracking_code or referral.id
     if referral.family_auth0_subject:
         create_in_app_notification(
             db,
             recipient_subject=referral.family_auth0_subject,
+            recipient_role="patient",
             notification_type="request_admin_rejected",
-            title=f"Request {referral.request_code or referral.tracking_code} declined",
+            title=f"Request {req_ref} declined",
             body=f"Administrator note: {payload.reason}",
             resource_id=referral.id,
         )
+    patient_email = _resolve_patient_email(db, referral)
+    if patient_email:
+        with suppress(NotificationDeliveryError):
+            enqueue_notification(
+                db,
+                settings=settings,
+                recipient=patient_email,
+                subject=f"Care request {req_ref} could not be forwarded",
+                text=f"Your care request {req_ref} was declined during review: {payload.reason}",
+            )
 
     result = serialize_care_request(db, referral, settings=settings)
     db.commit()
@@ -665,12 +741,14 @@ def perform_admin_reassignment(
                 "new_provider_id": new_provider.id,
             },
         )
+        req_ref = referral.request_code or referral.tracking_code or referral.id
         if referral.family_auth0_subject:
             create_in_app_notification(
                 db,
                 recipient_subject=referral.family_auth0_subject,
+                recipient_role="patient",
                 notification_type="request_reassigned",
-                title=f"Request {referral.request_code or referral.tracking_code} reassigned",
+                title=f"Request {req_ref} reassigned",
                 body=f"Your request was reassigned to {new_provider.name}.",
                 resource_id=referral.id,
             )
@@ -679,11 +757,34 @@ def perform_admin_reassignment(
             create_in_app_notification(
                 db,
                 recipient_subject=new_provider_subject,
+                recipient_role="provider",
                 notification_type="new_provider_referral",
-                title=f"Assigned request {referral.request_code or referral.tracking_code}",
+                title=f"Assigned request {req_ref}",
                 body="An administrator assigned a care request to your organization.",
                 resource_id=referral.id,
             )
+        patient_email = _resolve_patient_email(db, referral)
+        if patient_email:
+            with suppress(NotificationDeliveryError):
+                enqueue_notification(
+                    db,
+                    settings=settings,
+                    recipient=patient_email,
+                    subject=f"Care request {req_ref} reassigned to {new_provider.name}",
+                    text=f"Your care request {req_ref} has been reassigned to {new_provider.name}.",
+                )
+        new_provider_email = _resolve_provider_email(db, new_provider)
+        if new_provider_email:
+            with suppress(NotificationDeliveryError):
+                notify_provider_of_new_request(
+                    db,
+                    settings=settings,
+                    provider_email=new_provider_email,
+                    provider_name=new_provider.name,
+                    referral_id=req_ref,
+                    family_name=referral.patient_name,
+                    care_summary=referral.care_summary or "Reassigned family care request.",
+                )
         if prior_status in ACTIVE_BOOKING_STATUSES and prior_provider_id != new_provider.id:
             waitlist_events = notify_next_waitlisted_user(
                 db,
@@ -719,14 +820,20 @@ def perform_admin_reassignment(
             user_ids={referral.family_auth0_subject},
         )
     if new_provider_subject:
+        event_payload = {
+            "referral_id": referral.id,
+            "request_code": referral.request_code,
+            "provider_id": new_provider.id,
+            "status": "sent_to_provider",
+        }
+        event_broker.publish_sync(
+            event_type="request_admin_decided",
+            data=event_payload,
+            user_ids={new_provider_subject},
+        )
         event_broker.publish_sync(
             event_type="new_referral",
-            data={
-                "referral_id": referral.id,
-                "request_code": referral.request_code,
-                "provider_id": new_provider.id,
-                "status": "sent_to_provider",
-            },
+            data=event_payload,
             user_ids={new_provider_subject},
         )
     return result

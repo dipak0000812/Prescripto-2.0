@@ -48,6 +48,7 @@ from app.services.notifications import (
     NotificationDeliveryError,
     create_in_app_notification,
     enqueue_notification,
+    notify_staff_of_referral,
     notify_users_with_roles,
 )
 from app.services.tracking import (
@@ -449,6 +450,20 @@ def create_care_request(
             body=f"{payload.patient_name} submitted request {request_code} for {provider.name}.",
             resource_id=referral.id,
         )
+        with suppress(NotificationDeliveryError):
+            notify_staff_of_referral(db, settings=settings, referral_id=request_code)
+        if resolved_email:
+            with suppress(NotificationDeliveryError):
+                enqueue_notification(
+                    db,
+                    settings=settings,
+                    recipient=resolved_email,
+                    subject=f"Care request {request_code} submitted",
+                    text=(
+                        f"Your care request {request_code} for {provider.name} was submitted "
+                        "and is waiting for administrator verification."
+                    ),
+                )
 
     result = serialize_care_request(
         db,
@@ -586,6 +601,7 @@ def withdraw_care_request(
             create_in_app_notification(
                 db,
                 recipient_subject=provider_app.auth0_subject,
+                recipient_role="provider",
                 notification_type="request_withdrawn",
                 title=f"Request {referral.request_code or referral.tracking_code} withdrawn",
                 body="The family withdrew this care request.",

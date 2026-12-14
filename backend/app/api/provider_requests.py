@@ -319,6 +319,7 @@ def respond_to_provider_request(
                     create_in_app_notification(
                         db,
                         recipient_subject=referral.family_auth0_subject,
+                        recipient_role="patient",
                         notification_type="request_unavailable",
                         title=f"Provider unavailable for {req_ref}",
                         body=(
@@ -386,6 +387,7 @@ def respond_to_provider_request(
                 create_in_app_notification(
                     db,
                     recipient_subject=referral.family_auth0_subject,
+                    recipient_role="patient",
                     notification_type="provider_response",
                     title=f"Request {req_ref} {verb}",
                     body=f"{provider_row.name} {verb} your care request.",

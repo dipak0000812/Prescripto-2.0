@@ -20,9 +20,21 @@ class EventSubscriber:
     permissions: frozenset[str]
     queue: asyncio.Queue[dict[str, Any]] | None = None
     loop: asyncio.AbstractEventLoop | None = None
+    allowed_types: frozenset[str] | None = None
+    excluded_types: frozenset[str] = field(default_factory=frozenset)
     buffer: deque[dict[str, Any]] = field(default_factory=deque)
 
-    def matches(self, *, user_ids: frozenset[str], roles: frozenset[str]) -> bool:
+    def matches(
+        self,
+        *,
+        event_type: str,
+        user_ids: frozenset[str],
+        roles: frozenset[str],
+    ) -> bool:
+        if self.allowed_types is not None and event_type not in self.allowed_types:
+            return False
+        if event_type in self.excluded_types:
+            return False
         if user_ids and self.subject in user_ids:
             return True
         if not roles:
@@ -66,6 +78,8 @@ class EventBroker:
         permissions: set[str] | frozenset[str],
         queue: asyncio.Queue[dict[str, Any]] | None = None,
         loop: asyncio.AbstractEventLoop | None = None,
+        allowed_types: set[str] | frozenset[str] | None = None,
+        excluded_types: set[str] | frozenset[str] = frozenset(),
     ) -> EventSubscriber:
         subscriber = EventSubscriber(
             subject=subject,
@@ -73,6 +87,8 @@ class EventBroker:
             permissions=frozenset(permissions),
             queue=queue,
             loop=loop,
+            allowed_types=frozenset(allowed_types) if allowed_types is not None else None,
+            excluded_types=frozenset(excluded_types),
         )
         key = id(subscriber)
         with self._lock:
@@ -105,7 +121,7 @@ class EventBroker:
             targets = [
                 sub
                 for sub in self._registry.values()
-                if sub.matches(user_ids=target_users, roles=target_roles)
+                if sub.matches(event_type=event_type, user_ids=target_users, roles=target_roles)
             ]
         for subscriber in targets:
             subscriber.enqueue(payload)

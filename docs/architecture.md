@@ -184,6 +184,17 @@ Tables are created on startup via `init_db()` (SQLAlchemy `create_all`). Set `US
 | Provider ranking | **Matching engine** (deterministic) |
 | Emergency escalation | **Safety phrase detector** |
 
+## Real-time updates & scaling
+
+Zenkai delivers live status and notification updates using Server-Sent Events (SSE) with automatic client reconnection and polling fallback:
+
+- **SSE streams**:
+  - `GET /events` requires an authenticated session, scopes events by role (`admin`/`staff`) and `user_id` (`patient` / approved `provider`), and sends `: heartbeat` every `20s`.
+  - `GET /notifications/stream` pushes newly committed rows in `in_app_notifications` (`event: notification`) to each authenticated recipient across `patient`, `provider`/`provider_applicant`, and `admin`/`staff` roles.
+- **Polling fallback & unread bell**: Frontend dashboards reconnect on disconnect and fall back to periodic HTTP polling (`10–15s` / dashboard `useLiveEvents`), while `/notifications`, `PATCH /notifications/{id}/read`, and `PATCH /notifications/read-all` drive the notification bell unread counts for all three roles.
+- **Transactional emails**: When `ENABLE_EMAIL_NOTIFICATIONS=true` and `RESEND_API_KEY` / `EMAIL_FROM_ADDRESS` / `STAFF_NOTIFICATION_EMAIL` are configured, lifecycle events enqueue email messages in `notification_outbox` for delivery by `_notification_worker`.
+- **Single-process pub/sub vs multi-instance deployments**: The current `EventBroker` in [backend/app/services/events.py](../backend/app/services/events.py) uses an in-process pub/sub registry (`WEB_CONCURRENCY=1`). Running multiple backend instances or multiple worker processes requires replacing the in-process broker with a shared **Redis Pub/Sub** channel so SSE subscribers connected to one instance receive events published on another.
+
 ## Related docs
 
 - [Conversation engine](conversation-engine.md)

@@ -1,8 +1,9 @@
 import logging
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import httpx
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, event, or_
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -11,6 +12,7 @@ from app.db.tables import (
     NotificationOutboxRecordORM,
     UserRecordORM,
 )
+from app.services.events import event_broker
 
 RESEND_API_URL = "https://api.resend.com/emails"
 MAX_DELIVERY_ATTEMPTS = 5
@@ -29,16 +31,55 @@ def create_in_app_notification(
     title: str,
     body: str,
     resource_id: str | None = None,
+    recipient_role: str | None = None,
 ) -> None:
+    notif_id = str(uuid.uuid4())
+    created_at = datetime.now(UTC)
     db.add(
         InAppNotificationRecordORM(
+            id=notif_id,
             recipient_subject=recipient_subject,
+            recipient_role=recipient_role,
             notification_type=notification_type,
             title=title,
             body=body,
             resource_id=resource_id,
+            created_at=created_at,
         )
     )
+    db.info.setdefault("_pending_live_notifications", []).append(
+        (
+            recipient_subject,
+            {
+                "id": notif_id,
+                "type": notification_type,
+                "title": title,
+                "body": body,
+                "resource_id": resource_id,
+                "recipient_role": recipient_role,
+                "read_at": None,
+                "created_at": created_at.isoformat(),
+            },
+        )
+    )
+
+
+@event.listens_for(Session, "after_commit")
+def _publish_committed_live_notifications(session: Session) -> None:
+    pending = session.info.pop("_pending_live_notifications", None)
+    if not pending:
+        return
+    for recipient_subject, payload in pending:
+        event_broker.publish_sync(
+            event_type="notification",
+            data=payload,
+            user_ids={recipient_subject},
+        )
+
+
+@event.listens_for(Session, "after_rollback")
+def _clear_rolled_back_live_notifications(session: Session) -> None:
+    session.info.pop("_pending_live_notifications", None)
 
 
 def notify_users_with_roles(
@@ -51,10 +92,17 @@ def notify_users_with_roles(
     resource_id: str | None = None,
 ) -> None:
     for user in db.query(UserRecordORM).all():
-        if roles.intersection(user.roles_json or []):
+        matching = roles.intersection(user.roles_json or [])
+        if matching:
+            matched_role = (
+                "admin"
+                if "admin" in matching
+                else ("staff" if "staff" in matching else sorted(matching)[0])
+            )
             create_in_app_notification(
                 db,
                 recipient_subject=user.auth0_subject,
+                recipient_role=matched_role,
                 notification_type=notification_type,
                 title=title,
                 body=body,
@@ -256,6 +304,7 @@ def notify_provider_application_decision(
     create_in_app_notification(
         db,
         recipient_subject=applicant_subject,
+        recipient_role="provider" if approved else "provider_applicant",
         notification_type="provider_application_decision",
         title=f"Provider application {decision}",
         body=f"The review decision for {organization_name} is: {decision}.{reason_suffix}",
@@ -332,7 +381,11 @@ def notify_family_of_provider_response(
     status: str,
     response: str | None,
 ) -> None:
-    status_text = "accepted" if status == "provider_accepted" else "declined"
+    status_text = (
+        "accepted"
+        if status in {"accepted_by_provider", "provider_accepted", "accepted"}
+        else "declined"
+    )
     enqueue_notification(
         db,
         settings=settings,

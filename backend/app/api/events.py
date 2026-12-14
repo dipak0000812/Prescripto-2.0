@@ -7,7 +7,12 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db.database import get_db_session
-from app.security.auth0 import AuthPrincipal, CredentialsDep, get_current_principal
+from app.security.auth0 import (
+    AuthPrincipal,
+    CredentialsDep,
+    effective_roles,
+    get_current_principal,
+)
 from app.services.events import event_broker, format_sse
 
 router = APIRouter(tags=["events"])
@@ -28,14 +33,16 @@ async def stream_events(
 ) -> StreamingResponse:
     """Authenticated SSE stream delivering role- and user-scoped live events."""
     principal: AuthPrincipal = get_current_principal(credentials, settings, request=request, db=db)
+    resolved_roles = effective_roles(db, principal)
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[dict] = asyncio.Queue()
     subscriber = event_broker.subscribe(
         subject=principal.subject,
-        roles=principal.roles,
+        roles=resolved_roles,
         permissions=principal.permissions,
         queue=queue,
         loop=loop,
+        excluded_types=frozenset({"notification"}),
     )
 
     async def event_stream():
