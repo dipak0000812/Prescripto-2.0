@@ -225,6 +225,7 @@ export type InAppNotification = {
   title: string;
   body: string;
   resource_id: string | null;
+  recipient_role?: string | null;
   read_at: string | null;
   created_at: string;
 };
@@ -247,6 +248,8 @@ export type AdminDashboard = {
   new_referrals_7d: number;
   new_referrals_30d: number;
   acceptance_rate: number;
+  open_complaints?: number;
+  overdue_requests?: number;
   signups_by_day: { day: string; count: number }[];
   referrals_by_day: { day: string; count: number }[];
 };
@@ -260,6 +263,7 @@ export type AdminAnalytics = {
   referrals_created: { day: string; count: number }[];
   referrals_accepted: { day: string; count: number }[];
   referrals_rejected: { day: string; count: number }[];
+  complaints_created?: { day: string; count: number }[];
 };
 
 export type AdminUser = {
@@ -282,13 +286,151 @@ export type PaginatedResponse<T> = {
 
 export type RequestTrackingStatus = {
   tracking_code: string;
+  request_code?: string | null;
   status: string;
   raw_status: string;
   provider_name: string | null;
   submitted_at: string;
   updated_at: string;
   responded_at: string | null;
-  timeline: { status: string; timestamp: string }[];
+  timeline: {
+    status: string;
+    actor_role?: string | null;
+    note?: string | null;
+    timestamp: string;
+  }[];
+};
+
+export type PublicProviderProfile = {
+  id: string;
+  name: string;
+  provider_type: string;
+  bio: string | null;
+  service_areas: string[];
+  service_area_km: number;
+  address: {
+    street?: string;
+    city?: string;
+    state?: string;
+    postal_code?: string;
+  };
+  care_levels: string[];
+  supports: Record<string, boolean>;
+  pricing: {
+    monthly_min?: number;
+    monthly_max?: number;
+  };
+  payment_options: string[];
+  languages: string[];
+  amenities: string[];
+  availability: { status?: string };
+  contact_email: string | null;
+  verified_badge: boolean;
+  verified_at: string | null;
+  capacity: number;
+  active_bookings: number;
+  availability_status: "available" | "booked_until";
+  booked_until: string | null;
+};
+
+export type RequestEventItem = {
+  id: string;
+  event: string;
+  from_status: string | null;
+  to_status: string;
+  actor_role: string | null;
+  actor_id: string;
+  notes: string | null;
+  created_at: string;
+};
+
+export type CareRequestDetail = {
+  id: string;
+  request_code: string | null;
+  tracking_code: string | null;
+  provider_id: string;
+  provider_name: string | null;
+  provider_email?: string | null;
+  status: string;
+  care_start_date: string | null;
+  care_end_date: string | null;
+  care_summary: string | null;
+  patient_name: string | null;
+  patient_phone: string | null;
+  patient_email: string | null;
+  availability_warning: string | null;
+  submitted_at: string;
+  updated_at: string;
+  responded_at: string | null;
+  seen_by_admin_at: string | null;
+  admin_decided_at: string | null;
+  admin_decision_reason: string | null;
+  seen_by_provider_at: string | null;
+  flagged_overdue_at?: string | null;
+  can_withdraw: boolean;
+  can_complain: boolean;
+  events: RequestEventItem[];
+};
+
+export type CareRequestCreatePayload = {
+  provider_id: string;
+  care_start_date: string;
+  care_end_date?: string | null;
+  care_summary: string;
+  consent_to_share: boolean;
+  patient_name: string;
+  patient_phone: string;
+  patient_email?: string | null;
+  session_id?: string | null;
+};
+
+export type ComplaintDetail = {
+  id: string;
+  referral_id: string;
+  request_code: string | null;
+  tracking_code: string | null;
+  provider_id: string;
+  provider_name: string | null;
+  reassigned_provider_id: string | null;
+  reassigned_provider_name: string | null;
+  user_subject: string;
+  patient_name: string | null;
+  patient_phone: string | null;
+  patient_email: string | null;
+  reason: string;
+  status: string;
+  resolution_note: string | null;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  request_status: string;
+  request_submitted_at: string;
+  care_start_date: string | null;
+  care_end_date: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type WaitlistItem = {
+  id: string;
+  provider_id: string;
+  provider_name: string | null;
+  referral_id: string | null;
+  care_start_date: string | null;
+  care_end_date: string | null;
+  status: string;
+  notified_at: string | null;
+  created_at: string;
+};
+
+export type PatientProfileData = {
+  patient_name?: string;
+  phone?: string;
+  city?: string;
+  postal_code?: string;
+  care_recipient_age?: string;
+  relationship?: string;
+  medical_notes?: string;
+  [key: string]: unknown;
 };
 
 export type LiveEvent = {
@@ -360,6 +502,23 @@ export async function authSignup(payload: {
   role: "provider_applicant";
 }): Promise<AuthTokenResponse> {
   const response = await fetch(`${API_BASE}/auth/signup`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await authErrorMessage(response, "Unable to create account"));
+  }
+  return response.json();
+}
+
+export async function authPatientSignup(payload: {
+  email: string;
+  password: string;
+  full_name: string;
+}): Promise<AuthTokenResponse> {
+  const response = await fetch(`${API_BASE}/auth/patient/signup`, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
@@ -597,6 +756,18 @@ export async function markNotificationRead(
   );
   if (!response.ok) {
     throw new Error(await apiErrorMessage(response, "Unable to update notification"));
+  }
+  return response.json();
+}
+
+export async function markAllNotificationsRead(
+  getAccessToken: GetAccessToken,
+): Promise<{ updated: number }> {
+  const response = await authorizedFetch("/notifications/read-all", getAccessToken, {
+    method: "PATCH",
+  });
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to mark notifications read"));
   }
   return response.json();
 }
@@ -860,6 +1031,31 @@ export function intakeFieldLabel(field: string): string {
 
 export function leadCategoryLabel(category: string): string {
   return category.replaceAll("_", " ");
+}
+
+const REQUEST_STATUS_LABELS: Record<string, string> = {
+  submitted: "Request submitted",
+  seen_by_admin: "Reviewed by admin",
+  approved_by_admin: "Approved by admin",
+  rejected_by_admin: "Declined by admin",
+  sent_to_provider: "Sent to provider",
+  seen_by_provider: "Viewed by provider",
+  accepted_by_provider: "Accepted by provider",
+  rejected_by_provider: "Declined by provider",
+  provider_unavailable: "Provider unavailable",
+  reassigned: "Reassigned by coordinator",
+  withdrawn: "Withdrawn by patient",
+  cancelled: "Cancelled",
+  completed: "Care completed",
+  complaint_raised: "Emergency complaint raised",
+  complaint_user_contacted: "Coordinator contacted patient",
+  complaint_resolved: "Complaint resolved",
+  flagged_overdue: "Flagged overdue (auto-monitor)",
+  family_submitted_demo: "Simulated demo referral",
+};
+
+export function formatRequestStatusLabel(status: string): string {
+  return REQUEST_STATUS_LABELS[status] ?? status.replaceAll("_", " ");
 }
 
 export async function selectProvider(sessionId: string, providerId: string): Promise<void> {
@@ -1175,6 +1371,449 @@ export async function fetchDemoScript(): Promise<DemoScript> {
   const response = await fetch(`${API_BASE}/demo/script`);
   if (!response.ok) {
     throw new Error("Failed to load demo script");
+  }
+  return response.json();
+}
+
+export async function listPublicProviders(
+  options: {
+    q?: string;
+    city?: string;
+    provider_type?: string;
+    start_date?: string;
+    end_date?: string;
+  } = {},
+): Promise<PublicProviderProfile[]> {
+  const query = new URLSearchParams();
+  if (options.q?.trim()) {
+    query.set("q", options.q.trim());
+  }
+  if (options.city?.trim()) {
+    query.set("city", options.city.trim());
+  }
+  if (options.provider_type?.trim() && options.provider_type !== "all") {
+    query.set("provider_type", options.provider_type.trim());
+  }
+  if (options.start_date?.trim()) {
+    query.set("start_date", options.start_date.trim());
+  }
+  if (options.end_date?.trim()) {
+    query.set("end_date", options.end_date.trim());
+  }
+  const qs = query.toString();
+  const response = await fetch(`${API_BASE}/providers/public${qs ? `?${qs}` : ""}`, {
+    credentials: "include",
+  });
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load verified providers"));
+  }
+  return response.json();
+}
+
+export async function getPublicProviderProfile(
+  providerId: string,
+  options: { start_date?: string; end_date?: string } = {},
+): Promise<PublicProviderProfile> {
+  const query = new URLSearchParams();
+  if (options.start_date?.trim()) {
+    query.set("start_date", options.start_date.trim());
+  }
+  if (options.end_date?.trim()) {
+    query.set("end_date", options.end_date.trim());
+  }
+  const qs = query.toString();
+  const response = await fetch(
+    `${API_BASE}/providers/${encodeURIComponent(providerId)}/public${qs ? `?${qs}` : ""}`,
+    { credentials: "include" },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load provider profile"));
+  }
+  return response.json();
+}
+
+export async function fetchPatientProfile(
+  getAccessToken: GetAccessToken,
+): Promise<PatientProfileData> {
+  const response = await authorizedFetch("/account/patient-profile", getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load patient profile"));
+  }
+  const body = (await response.json()) as { profile?: PatientProfileData };
+  return body.profile ?? {};
+}
+
+export async function updatePatientProfile(
+  profile: PatientProfileData,
+  getAccessToken: GetAccessToken,
+): Promise<PatientProfileData> {
+  const response = await authorizedFetch("/account/patient-profile", getAccessToken, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ profile }),
+  });
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to save patient profile"));
+  }
+  const body = (await response.json()) as { profile?: PatientProfileData };
+  return body.profile ?? profile;
+}
+
+export async function createCareRequest(
+  payload: CareRequestCreatePayload,
+  getAccessToken: GetAccessToken,
+): Promise<CareRequestDetail> {
+  const response = await authorizedFetch("/requests", getAccessToken, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to create care request"));
+  }
+  return response.json();
+}
+
+export async function getMyCareRequests(
+  getAccessToken: GetAccessToken,
+): Promise<CareRequestDetail[]> {
+  const response = await authorizedFetch("/requests/mine", getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load your care requests"));
+  }
+  return response.json();
+}
+
+export async function withdrawCareRequest(
+  requestId: string,
+  getAccessToken: GetAccessToken,
+): Promise<CareRequestDetail> {
+  const response = await authorizedFetch(
+    `/requests/${encodeURIComponent(requestId)}/withdraw`,
+    getAccessToken,
+    { method: "POST" },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to withdraw care request"));
+  }
+  return response.json();
+}
+
+export async function raiseCareRequestComplaint(
+  requestId: string,
+  reason: string,
+  getAccessToken: GetAccessToken,
+): Promise<ComplaintDetail> {
+  const response = await authorizedFetch(
+    `/requests/${encodeURIComponent(requestId)}/complaint`,
+    getAccessToken,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to raise complaint"));
+  }
+  return response.json();
+}
+
+export async function getMyComplaints(
+  getAccessToken: GetAccessToken,
+): Promise<ComplaintDetail[]> {
+  const response = await authorizedFetch("/requests/complaints/mine", getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load your complaints"));
+  }
+  return response.json();
+}
+
+export async function joinProviderWaitlist(
+  providerId: string,
+  payload: { care_start_date?: string | null; care_end_date?: string | null; referral_id?: string | null },
+  getAccessToken: GetAccessToken,
+): Promise<WaitlistItem> {
+  const response = await authorizedFetch(
+    `/providers/${encodeURIComponent(providerId)}/waitlist`,
+    getAccessToken,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to join provider waitlist"));
+  }
+  return response.json();
+}
+
+export async function getMyWaitlist(getAccessToken: GetAccessToken): Promise<WaitlistItem[]> {
+  const response = await authorizedFetch("/waitlists/mine", getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load waitlist entries"));
+  }
+  return response.json();
+}
+
+export async function cancelWaitlistEntry(
+  waitlistId: string,
+  getAccessToken: GetAccessToken,
+): Promise<WaitlistItem> {
+  const response = await authorizedFetch(
+    `/waitlists/${encodeURIComponent(waitlistId)}/cancel`,
+    getAccessToken,
+    { method: "POST" },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to cancel waitlist entry"));
+  }
+  return response.json();
+}
+
+export async function getAdminRequestsPage(
+  getAccessToken: GetAccessToken,
+  options: {
+    status?: string;
+    provider_id?: string;
+    q?: string;
+    overdue?: boolean | null;
+    page?: number;
+    page_size?: number;
+  } = {},
+): Promise<PaginatedResponse<CareRequestDetail>> {
+  const query = new URLSearchParams({ page: String(options.page ?? 1) });
+  if (options.status && options.status !== "all") {
+    query.set("status", options.status);
+  }
+  if (options.provider_id?.trim()) {
+    query.set("provider_id", options.provider_id.trim());
+  }
+  if (options.q?.trim()) {
+    query.set("q", options.q.trim());
+  }
+  if (typeof options.overdue === "boolean") {
+    query.set("overdue", String(options.overdue));
+  }
+  if (options.page_size) {
+    query.set("page_size", String(options.page_size));
+  }
+  const response = await authorizedFetch(`/admin/requests?${query}`, getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load care requests queue"));
+  }
+  return response.json();
+}
+
+export async function markAdminRequestSeen(
+  requestId: string,
+  getAccessToken: GetAccessToken,
+): Promise<CareRequestDetail> {
+  const response = await authorizedFetch(
+    `/admin/requests/${encodeURIComponent(requestId)}/seen`,
+    getAccessToken,
+    { method: "POST" },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to mark request seen"));
+  }
+  return response.json();
+}
+
+export async function approveAdminRequest(
+  requestId: string,
+  note: string,
+  getAccessToken: GetAccessToken,
+): Promise<CareRequestDetail> {
+  const response = await authorizedFetch(
+    `/admin/requests/${encodeURIComponent(requestId)}/approve`,
+    getAccessToken,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ note }),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to approve care request"));
+  }
+  return response.json();
+}
+
+export async function rejectAdminRequest(
+  requestId: string,
+  reason: string,
+  getAccessToken: GetAccessToken,
+): Promise<CareRequestDetail> {
+  const response = await authorizedFetch(
+    `/admin/requests/${encodeURIComponent(requestId)}/reject`,
+    getAccessToken,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to reject care request"));
+  }
+  return response.json();
+}
+
+export async function reassignAdminRequest(
+  requestId: string,
+  providerId: string,
+  note: string,
+  getAccessToken: GetAccessToken,
+): Promise<CareRequestDetail> {
+  const response = await authorizedFetch(
+    `/admin/requests/${encodeURIComponent(requestId)}/reassign`,
+    getAccessToken,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider_id: providerId, note }),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to reassign care request"));
+  }
+  return response.json();
+}
+
+export async function getAdminComplaintsPage(
+  getAccessToken: GetAccessToken,
+  options: { status?: string; q?: string; page?: number; page_size?: number } = {},
+): Promise<PaginatedResponse<ComplaintDetail>> {
+  const query = new URLSearchParams({ page: String(options.page ?? 1) });
+  if (options.status && options.status !== "all") {
+    query.set("status", options.status);
+  }
+  if (options.q?.trim()) {
+    query.set("q", options.q.trim());
+  }
+  if (options.page_size) {
+    query.set("page_size", String(options.page_size));
+  }
+  const response = await authorizedFetch(`/admin/complaints?${query}`, getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load complaints queue"));
+  }
+  return response.json();
+}
+
+export async function reassignAdminComplaint(
+  complaintId: string,
+  providerId: string,
+  note: string,
+  resolve: boolean,
+  getAccessToken: GetAccessToken,
+): Promise<ComplaintDetail> {
+  const response = await authorizedFetch(
+    `/admin/complaints/${encodeURIComponent(complaintId)}/reassign`,
+    getAccessToken,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider_id: providerId, note, resolve }),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to reassign complaint"));
+  }
+  return response.json();
+}
+
+export async function contactComplaintUser(
+  complaintId: string,
+  message: string,
+  getAccessToken: GetAccessToken,
+): Promise<ComplaintDetail> {
+  const response = await authorizedFetch(
+    `/admin/complaints/${encodeURIComponent(complaintId)}/contact`,
+    getAccessToken,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message }),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to send coordinator message"));
+  }
+  return response.json();
+}
+
+export async function resolveAdminComplaint(
+  complaintId: string,
+  note: string,
+  statusValue: "resolved" | "closed",
+  getAccessToken: GetAccessToken,
+): Promise<ComplaintDetail> {
+  const response = await authorizedFetch(
+    `/admin/complaints/${encodeURIComponent(complaintId)}/resolve`,
+    getAccessToken,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ note, status: statusValue }),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to resolve complaint"));
+  }
+  return response.json();
+}
+
+export async function getProviderRequests(
+  getAccessToken: GetAccessToken,
+  statusFilter = "all",
+): Promise<CareRequestDetail[]> {
+  const query = new URLSearchParams();
+  if (statusFilter && statusFilter !== "all") {
+    query.set("status", statusFilter);
+  }
+  const qs = query.toString();
+  const response = await authorizedFetch(`/provider/requests${qs ? `?${qs}` : ""}`, getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load assigned care requests"));
+  }
+  return response.json();
+}
+
+export async function markProviderRequestSeen(
+  requestId: string,
+  getAccessToken: GetAccessToken,
+): Promise<CareRequestDetail> {
+  const response = await authorizedFetch(
+    `/provider/requests/${encodeURIComponent(requestId)}/seen`,
+    getAccessToken,
+    { method: "POST" },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to mark request seen"));
+  }
+  return response.json();
+}
+
+export async function respondToProviderRequest(
+  requestId: string,
+  decision: "accept" | "reject",
+  note: string,
+  getAccessToken: GetAccessToken,
+): Promise<CareRequestDetail> {
+  const response = await authorizedFetch(
+    `/provider/requests/${encodeURIComponent(requestId)}/respond`,
+    getAccessToken,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ decision, note }),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to respond to care request"));
   }
   return response.json();
 }

@@ -18,11 +18,35 @@ type TrackRequestViewProps = {
 function formatStatusLabel(status: string): string {
   switch (status) {
     case "accepted":
+    case "accepted_by_provider":
+    case "provider_accepted":
       return "Accepted by provider";
     case "rejected":
+    case "rejected_by_provider":
+    case "provider_declined":
       return "Declined by provider";
+    case "rejected_by_admin":
+      return "Declined by administrator";
+    case "approved_by_admin":
+      return "Approved by administrator";
+    case "seen_by_admin":
+      return "Reviewed by administrator";
+    case "sent_to_provider":
+      return "Sent to provider";
+    case "seen_by_provider":
+      return "Viewed by provider";
+    case "provider_unavailable":
+      return "Provider unavailable";
+    case "complaint_raised":
+      return "Emergency complaint raised";
     case "withdrawn":
       return "Withdrawn";
+    case "cancelled":
+      return "Cancelled";
+    case "completed":
+      return "Completed";
+    case "submitted":
+      return "Submitted for review";
     default:
       return "Pending provider response";
   }
@@ -47,7 +71,7 @@ export function TrackRequestView({
     <div className="portal-shell">
       <PortalHeader
         title="Track Care Request"
-        description="Enter the tracking code you received after submitting a consented care request. No account is needed."
+        description="Enter a permanent Request ID (ZK-YYYY-NNNNNN) or tracking code to see live status milestones without signing in."
         onBack={onBack}
         actions={
           onStartCare ? (
@@ -62,10 +86,10 @@ export function TrackRequestView({
         <section className="portal-card">
           <form className="track-form-row" onSubmit={handleSubmit}>
             <label className="track-form-field">
-              Request tracking code
+              Request ID or tracking code
               <input
                 required
-                placeholder="ZNK-XXXXXXXX"
+                placeholder="ZK-2026-000123 or ZNK-XXXXXXXX"
                 value={codeInput}
                 onChange={(event) => onCodeInputChange(event.target.value.toUpperCase())}
               />
@@ -93,7 +117,8 @@ export function TrackRequestView({
               <div className="portal-section-header">
                 <div>
                   <h3>
-                    Tracking Code <code>{result.tracking_code}</code>
+                    Request Reference{" "}
+                    <code>{result.request_code ?? result.tracking_code}</code>
                   </h3>
                   <p className="portal-muted">
                     {result.provider_name
@@ -101,8 +126,8 @@ export function TrackRequestView({
                       : "Care provider assignment"}
                   </p>
                 </div>
-                <span className={`status-tag status-${result.status}`}>
-                  {formatStatusLabel(result.status)}
+                <span className={`status-tag status-${result.raw_status}`}>
+                  {formatStatusLabel(result.raw_status || result.status)}
                 </span>
               </div>
 
@@ -125,7 +150,13 @@ export function TrackRequestView({
                   <ul>
                     {result.timeline.map((step, index) => (
                       <li key={`${step.status}-${index}`}>
-                        <strong>{step.status.replaceAll("_", " ")}</strong>
+                        <div>
+                          <strong>{step.status.replaceAll("_", " ")}</strong>
+                          {step.actor_role ? (
+                            <span className="portal-cell-sub"> ({step.actor_role})</span>
+                          ) : null}
+                          {step.note ? <div className="portal-cell-sub">{step.note}</div> : null}
+                        </div>
                         <span>{new Date(step.timestamp).toLocaleString()}</span>
                       </li>
                     ))}

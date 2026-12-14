@@ -176,7 +176,7 @@ export function NoAccessPrompt({
   signUpLabel,
 }: {
   title: string;
-  role?: "admin" | "provider" | "staff";
+  role?: "admin" | "provider" | "staff" | "patient";
   message?: string;
   onBack?: () => void;
   onLogin?: () => void;
@@ -190,7 +190,9 @@ export function NoAccessPrompt({
       ? "Your current account does not have administrator permissions for the Admin Console."
       : role === "provider"
         ? "Your current account does not have a provider role. Sign in with a provider account or create one below."
-        : "Your current account does not have staff permissions for this workspace.";
+        : role === "patient"
+          ? "Your current account does not have patient access for the personal care dashboard."
+          : "Your current account does not have staff permissions for this workspace.";
 
   return (
     <section className="portal-card portal-signin">
@@ -213,6 +215,14 @@ export function NoAccessPrompt({
             }
           >
             Create provider account
+          </button>
+        ) : role === "patient" ? (
+          <button
+            type="button"
+            className="portal-secondary"
+            onClick={() => void auth.login({ role: "patient", screenHint: "signup" })}
+          >
+            Register as patient
           </button>
         ) : null}
         {onBack ? (

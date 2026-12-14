@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import {
+  formatRequestStatusLabel,
   getMyProviderApplications,
   getNotifications,
   getProviderReferrals,
+  getProviderRequests,
   markNotificationRead,
+  markProviderRequestSeen,
   respondToProviderReferral,
+  respondToProviderRequest,
   submitProviderApplication,
 } from "./api";
 import type {
+  CareRequestDetail,
   InAppNotification,
   ProviderApplication,
   ProviderApplicationSubmission,
@@ -18,6 +23,7 @@ import { useAuthSession } from "./authContext";
 import { isPublicDemoMode } from "./demoMode";
 import NotificationBell from "./NotificationBell";
 import { LiveStatusBadge, NoAccessPrompt, PortalHeader, SignInPrompt } from "./PortalPages";
+import RequestTimeline from "./RequestTimeline";
 import { useLiveEvents, type LiveConnectionState } from "./useLiveEvents";
 import "./PortalPages.css";
 
@@ -88,6 +94,12 @@ export type ProviderDashboardViewProps = {
   liveStatus: LiveConnectionState;
   lastUpdated: string | null;
   publicDemo: boolean;
+  careRequests?: CareRequestDetail[];
+  requestNotes?: Record<string, string>;
+  onRequestNoteChange?: (requestId: string, note: string) => void;
+  onMarkRequestSeen?: (requestId: string) => void;
+  onRespondRequest?: (requestId: string, decision: "accept" | "reject") => void;
+  respondingRequestId?: string | null;
   headerMeta?: ReactNode;
 };
 
@@ -116,12 +128,31 @@ export function ProviderDashboardView({
   liveStatus,
   lastUpdated,
   publicDemo,
+  careRequests = [],
+  requestNotes = {},
+  onRequestNoteChange,
+  onMarkRequestSeen,
+  onRespondRequest,
+  respondingRequestId,
   headerMeta,
 }: ProviderDashboardViewProps) {
   const latestApplication = applications[0] ?? null;
   const approved = latestApplication?.status === "approved";
   const pending = latestApplication?.status === "pending_review";
   const rejected = latestApplication?.status === "rejected";
+
+  const activeCareRequests = careRequests.filter(
+    (item) =>
+      item.status === "sent_to_provider" ||
+      item.status === "seen_by_provider" ||
+      item.status === "approved_by_admin",
+  );
+  const historyCareRequests = careRequests.filter(
+    (item) =>
+      item.status !== "sent_to_provider" &&
+      item.status !== "seen_by_provider" &&
+      item.status !== "approved_by_admin",
+  );
 
   const activeReferrals = referrals.filter((item) => item.status === "pending_provider_response");
   const historyReferrals = referrals.filter((item) => item.status !== "pending_provider_response");
@@ -252,6 +283,123 @@ export function ProviderDashboardView({
               Enter your care agency details, regulatory registration, service area, and monthly fee bands.
             </p>
             {formContent}
+          </section>
+        ) : null}
+
+        {approved ? (
+          <section className="portal-card">
+            <div className="portal-section-header">
+              <div>
+                <h2>Care Requests Queue ({activeCareRequests.length})</h2>
+                <p className="portal-muted">
+                  Administrator-approved care requests assigned to your agency. Mark seen or respond cleanly.
+                </p>
+              </div>
+            </div>
+
+            {activeCareRequests.length === 0 ? (
+              <p className="portal-empty-state">No approved care requests awaiting response right now.</p>
+            ) : (
+              <div className="portal-application-list">
+                {activeCareRequests.map((req) => {
+                  const isResponding = respondingRequestId === req.id;
+                  const code = req.request_code ?? req.tracking_code ?? req.id.slice(0, 8);
+                  return (
+                    <article className="portal-application-row portal-referral-card" key={req.id}>
+                      <div className="portal-referral-head">
+                        <div>
+                          <strong>
+                            {req.patient_name ?? "Patient"} · <code>{code}</code>
+                          </strong>
+                          <span>
+                            Dates: {req.care_start_date ?? "Flexible"}
+                            {req.care_end_date ? ` – ${req.care_end_date}` : ""}
+                          </span>
+                        </div>
+                        <span className={`status-tag status-${req.status}`}>
+                          {formatRequestStatusLabel(req.status)}
+                        </span>
+                      </div>
+                      <p className="portal-cell-sub">
+                        Contact: {req.patient_phone ?? "—"}
+                        {req.patient_email ? ` · ${req.patient_email}` : ""} · Submitted{" "}
+                        {new Date(req.submitted_at).toLocaleString()}
+                      </p>
+                      {req.care_summary ? <p>{req.care_summary}</p> : null}
+                      <RequestTimeline currentStatus={req.status} events={req.events} />
+                      {onRequestNoteChange ? (
+                        <label>
+                          Response note (optional)
+                          <textarea
+                            rows={2}
+                            placeholder="Share shift confirmation, coordinator window, or reason if declining…"
+                            value={requestNotes[req.id] ?? ""}
+                            onChange={(event) => onRequestNoteChange(req.id, event.target.value)}
+                          />
+                        </label>
+                      ) : null}
+                      <div className="portal-table-actions">
+                        {req.status === "sent_to_provider" && onMarkRequestSeen ? (
+                          <button
+                            type="button"
+                            className="portal-secondary-button"
+                            disabled={isResponding}
+                            onClick={() => onMarkRequestSeen(req.id)}
+                          >
+                            Mark seen
+                          </button>
+                        ) : null}
+                        {onRespondRequest ? (
+                          <>
+                            <button
+                              type="button"
+                              className="portal-primary"
+                              disabled={isResponding}
+                              onClick={() => onRespondRequest(req.id, "accept")}
+                            >
+                              {isResponding ? "Saving…" : "Accept request"}
+                            </button>
+                            <button
+                              type="button"
+                              className="portal-danger"
+                              disabled={isResponding}
+                              onClick={() => onRespondRequest(req.id, "reject")}
+                            >
+                              {isResponding ? "Saving…" : "Decline request"}
+                            </button>
+                          </>
+                        ) : null}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+
+            {historyCareRequests.length > 0 ? (
+              <div className="portal-history-block">
+                <h3>Care Request Response History ({historyCareRequests.length})</h3>
+                <div className="portal-application-list">
+                  {historyCareRequests.map((req) => (
+                    <article className="portal-application-row" key={req.id}>
+                      <div>
+                        <strong>
+                          {req.patient_name ?? "Patient"} ·{" "}
+                          <code>{req.request_code ?? req.tracking_code ?? req.id.slice(0, 8)}</code>
+                        </strong>
+                        <span>
+                          {req.care_start_date ?? "—"} · Updated{" "}
+                          {new Date(req.updated_at).toLocaleString()}
+                        </span>
+                      </div>
+                      <span className={`status-tag status-${req.status}`}>
+                        {formatRequestStatusLabel(req.status)}
+                      </span>
+                    </article>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </section>
         ) : null}
 
@@ -409,13 +557,16 @@ export function ProviderDashboardPage({ onBack }: { onBack: () => void }) {
   );
   const [applications, setApplications] = useState<ProviderApplication[]>([]);
   const [referrals, setReferrals] = useState<ProviderReferralItem[]>([]);
+  const [careRequests, setCareRequests] = useState<CareRequestDetail[]>([]);
   const [notifications, setNotifications] = useState<InAppNotification[]>([]);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [referralNotes, setReferralNotes] = useState<Record<string, string>>({});
+  const [requestNotes, setRequestNotes] = useState<Record<string, string>>({});
   const [showFormOverride, setShowFormOverride] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [respondingId, setRespondingId] = useState<string | null>(null);
+  const [respondingRequestId, setRespondingRequestId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -440,9 +591,15 @@ export function ProviderDashboardPage({ onBack }: { onBack: () => void }) {
         const isApproved =
           hasApprovedRoleRef.current || items.some((app) => app.status === "approved");
         if (isApproved) {
-          setReferrals(await getProviderReferrals(auth.getAccessToken));
+          const [refList, reqList] = await Promise.all([
+            getProviderReferrals(auth.getAccessToken),
+            getProviderRequests(auth.getAccessToken),
+          ]);
+          setReferrals(refList);
+          setCareRequests(reqList);
         } else {
           setReferrals([]);
+          setCareRequests([]);
         }
         if (silent) {
           setError(null);
@@ -511,6 +668,10 @@ export function ProviderDashboardPage({ onBack }: { onBack: () => void }) {
         void auth.refreshSession();
       } else if (event.type === "new_referral" || event.type === "referral_created") {
         setToast("A new care referral was assigned to your agency.");
+      } else if (event.type === "request_admin_decided") {
+        setToast("An administrator sent a verified care request to your queue.");
+      } else if (event.type === "request_withdrawn") {
+        setToast("A family withdrew a pending care request.");
       }
       void loadProviderData({ silent: true });
     },
@@ -594,6 +755,50 @@ export function ProviderDashboardPage({ onBack }: { onBack: () => void }) {
       setError(cause instanceof Error ? cause.message : "Unable to update referral");
     } finally {
       setRespondingId(null);
+    }
+  }
+
+  async function handleMarkRequestSeen(requestId: string) {
+    setRespondingRequestId(requestId);
+    setError(null);
+    try {
+      await markProviderRequestSeen(requestId, auth.getAccessToken);
+      await loadProviderData({ silent: true });
+      markUpdated();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to mark request seen");
+    } finally {
+      setRespondingRequestId(null);
+    }
+  }
+
+  async function handleRespondRequest(requestId: string, decision: "accept" | "reject") {
+    const note = (requestNotes[requestId] ?? "").trim();
+    const previous = careRequests;
+    setRespondingRequestId(requestId);
+    setError(null);
+    setCareRequests((curr) =>
+      curr.map((item) =>
+        item.id === requestId
+          ? {
+              ...item,
+              status: decision === "accept" ? "accepted_by_provider" : "rejected_by_provider",
+            }
+          : item,
+      ),
+    );
+    try {
+      await respondToProviderRequest(requestId, decision, note, auth.getAccessToken);
+      setToast(
+        decision === "accept" ? "Care request accepted." : "Care request declined.",
+      );
+      await loadProviderData();
+      markUpdated();
+    } catch (cause) {
+      setCareRequests(previous);
+      setError(cause instanceof Error ? cause.message : "Unable to respond to care request");
+    } finally {
+      setRespondingRequestId(null);
     }
   }
 
@@ -887,6 +1092,14 @@ export function ProviderDashboardPage({ onBack }: { onBack: () => void }) {
       liveStatus={liveStatus}
       lastUpdated={lastUpdated}
       publicDemo={publicDemo}
+      careRequests={careRequests}
+      requestNotes={requestNotes}
+      onRequestNoteChange={(requestId, note) =>
+        setRequestNotes((curr) => ({ ...curr, [requestId]: note }))
+      }
+      onMarkRequestSeen={(requestId) => void handleMarkRequestSeen(requestId)}
+      onRespondRequest={(requestId, decision) => void handleRespondRequest(requestId, decision)}
+      respondingRequestId={respondingRequestId}
       headerMeta={<NotificationBell />}
     />
   );

@@ -4,6 +4,9 @@ import "./LandingPage.css";
 export type LandingPageProps = {
   onStartCare: () => void;
   onTrackRequest: () => void;
+  onBrowseProviders?: () => void;
+  onPatientDashboard?: () => void;
+  onPatientSignup?: () => void;
   onRunDemo?: () => void;
   publicDemo: boolean;
   onProviderApply: () => void;
@@ -11,6 +14,7 @@ export type LandingPageProps = {
   onAdminDashboard: () => void;
   onLogin: () => void;
   onProviderSignup: () => void;
+  showPatientDashboard?: boolean;
   showStaffPortal: boolean;
   showProviderDashboard: boolean;
   showAdminDashboard: boolean;
@@ -66,7 +70,7 @@ const getSteps = (publicDemo: boolean) => [
     title: "Consent-led next steps",
     description: publicDemo
       ? "Evaluation mode records a simulated request. In live deployments, a consented request receives a tracking code for live provider updates."
-      : "Submit with explicit consent without creating a patient login, receive a tracking code, and follow provider responses anytime.",
+      : "Sign in as a patient when selecting a verified provider, receive a permanent request ID, and follow coordinator and provider updates live.",
     color: "#f97316",
   },
 ];
@@ -109,8 +113,8 @@ const getInnovations = (publicDemo: boolean) => [
   {
     title: "Code-based Request Tracking",
     description:
-      "Receive a unique tracking code after sending a request—check status updates without needing an account.",
-    tag: "Zero patient login required",
+      "Receive a permanent ZK request ID after booking—check high-level milestones anytime or track full history from your dashboard.",
+    tag: "Live timeline updates",
     color: "cyan",
   },
 ];
@@ -187,6 +191,9 @@ function PlayIcon() {
 export function LandingPage({
   onStartCare,
   onTrackRequest,
+  onBrowseProviders,
+  onPatientDashboard,
+  onPatientSignup,
   onRunDemo,
   publicDemo,
   onProviderApply,
@@ -194,6 +201,7 @@ export function LandingPage({
   onAdminDashboard,
   onLogin,
   onProviderSignup,
+  showPatientDashboard = false,
   showStaffPortal,
   showProviderDashboard,
   showAdminDashboard,
@@ -240,12 +248,22 @@ export function LandingPage({
             <span>Zenkai <small>AI</small></span>
           </a>
           <div className="landing-nav-links">
+            {onBrowseProviders ? (
+              <button type="button" className="nav-plain" onClick={onBrowseProviders}>
+                Browse Providers
+              </button>
+            ) : null}
             <button type="button" className="nav-plain" onClick={onStartCare}>
               Care Navigator
             </button>
             <button type="button" className="nav-plain" onClick={onTrackRequest}>
               Track Request
             </button>
+            {showPatientDashboard && onPatientDashboard ? (
+              <button type="button" className="nav-plain" onClick={onPatientDashboard}>
+                My Dashboard
+              </button>
+            ) : null}
             <a href="#how-it-works">How It Works</a>
             <a href="#innovation">Capabilities</a>
             <button type="button" className="nav-plain" onClick={onProviderApply}>
@@ -275,6 +293,11 @@ export function LandingPage({
                 <button type="button" className="nav-plain" onClick={onLogin}>
                   Log in
                 </button>
+                {onPatientSignup ? (
+                  <button type="button" className="nav-plain" onClick={onPatientSignup}>
+                    Register as patient
+                  </button>
+                ) : null}
                 <button type="button" className="nav-plain" onClick={onProviderSignup}>
                   Create provider account
                 </button>
@@ -294,6 +317,7 @@ export function LandingPage({
       ) : null}
       {showSignOut &&
       !authLoading &&
+      !showPatientDashboard &&
       !showProviderDashboard &&
       !showAdminDashboard &&
       !showStaffPortal ? (
@@ -318,9 +342,8 @@ export function LandingPage({
             </Reveal>
             <Reveal delay={90}>
               <p className="hero-description">
-                Explore home care, recovery support, and senior living options through a guided
-                conversation. No account required for families — track requests anytime using your
-                tracking code.
+                Explore home care, recovery support, and senior living options through a guided AI
+                conversation, check real provider availability, and track requests anytime.
               </p>
             </Reveal>
             {publicDemo ? (
@@ -693,7 +716,7 @@ export function LandingPage({
           <div className="cta-glow" aria-hidden="true" />
           <Reveal className="cta-content">
             <span className="cta-tag">
-              Free for families <i /> No patient account needed
+              Verified providers <i /> Live request updates
             </span>
             <h2>
               Ready to Find the

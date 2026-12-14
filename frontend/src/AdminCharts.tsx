@@ -243,6 +243,13 @@ export function AdminCharts({ analytics, days, statusFilter, loading = false }: 
         emptyLabel="No referrals recorded in this date range."
       />
       <AcceptanceRateChart analytics={analytics} />
+      <SeriesSvgChart
+        title="Emergency complaints"
+        series={analytics.complaints_created ?? []}
+        color="#c2410c"
+        unitLabel="complaints"
+        emptyLabel="No complaints filed in this date range."
+      />
     </div>
   );
 }

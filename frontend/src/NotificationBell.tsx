@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import {
   getNotifications,
+  markAllNotificationsRead,
   markNotificationRead,
   streamNotifications,
   type InAppNotification,
@@ -112,6 +113,21 @@ export default function NotificationBell() {
     }
   }
 
+  async function markAllRead() {
+    if (unreadCount === 0) {
+      return;
+    }
+    try {
+      await markAllNotificationsRead(auth.getAccessToken);
+      const nowIso = new Date().toISOString();
+      setItems((current) => current.map((item) => ({ ...item, read_at: item.read_at ?? nowIso })));
+      setUnreadCount(0);
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to mark notifications read");
+    }
+  }
+
   if (!auth.authenticated || !auth.permissions.includes("read:notifications")) {
     return null;
   }
@@ -128,7 +144,14 @@ export default function NotificationBell() {
       </button>
       {open ? (
         <section className="notification-panel" aria-label="Notifications">
-          <h2>Notifications</h2>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <h2>Notifications</h2>
+            {unreadCount > 0 ? (
+              <button type="button" className="portal-secondary-button" onClick={() => void markAllRead()}>
+                Mark all read
+              </button>
+            ) : null}
+          </div>
           {error ? <p role="alert">{error}</p> : null}
           {items.length === 0 ? <p>No notifications yet.</p> : null}
           {items.map((item) => (

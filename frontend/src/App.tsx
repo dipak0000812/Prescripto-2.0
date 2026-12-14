@@ -29,6 +29,8 @@ import LandingPage from "./LandingPage";
 import { abortListening, isMicSupported, listenForSpeech, requestMicAccess } from "./mic";
 import NotificationBell from "./NotificationBell";
 import {
+  isPatientIdentity,
+  parseProviderIdFromPath,
   parseRoute,
   resolvePostAuthRoute,
   routeToPath,
@@ -47,6 +49,11 @@ import "./App.css";
 const ProviderDashboardPage = lazy(() => import("./ProviderDashboard"));
 const StaffPortalPage = lazy(() => import("./PortalPages"));
 const AdminDashboardPage = lazy(() => import("./AdminDashboard"));
+const LazyPatientDashboard = lazy(() => import("./PatientDashboard"));
+const LazyProviderDirectory = lazy(() => import("./ProviderDirectoryPage"));
+const LazyProviderProfile = lazy(() =>
+  import("./ProviderDirectoryPage").then((mod) => ({ default: mod.ProviderProfilePage })),
+);
 const TrackRequestPage = lazy(() => import("./TrackRequestPage"));
 const LegalPages = lazy(() => import("./LegalPages"));
 
@@ -72,6 +79,9 @@ function App() {
   const auth = useAuthSession();
   const [route, setRoute] = useState<AppRoute>(() =>
     parseRoute(window.location.pathname, window.location.search),
+  );
+  const [selectedProviderProfileId, setSelectedProviderProfileId] = useState<string | null>(() =>
+    parseProviderIdFromPath(window.location.pathname),
   );
   const [initialTrackingCode, setInitialTrackingCode] = useState<string>(() =>
     readTrackingCodeFromSearch(window.location.search),
@@ -102,6 +112,7 @@ function App() {
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const micEnabledRef = useRef(false);
   const runDemoOnWorkspaceOpenRef = useRef(false);
+  const preservingSelectionRef = useRef(false);
   const lastSubjectRef = useRef<string | null>(null);
 
   const speechSupported = useMemo(() => isSpeechSupported(), []);
@@ -113,13 +124,19 @@ function App() {
   const navigateTo = useCallback(
     (
       nextRoute: Exclude<AppRoute, "legal">,
-      options?: { trackingCode?: string | null; replace?: boolean },
+      options?: { trackingCode?: string | null; providerId?: string | null; replace?: boolean },
     ) => {
       const code = options?.trackingCode?.trim().toUpperCase() ?? "";
       if (nextRoute === "track") {
         setInitialTrackingCode(code);
       }
-      const nextUrl = routeToPath(nextRoute, code);
+      if (nextRoute === "providerProfile") {
+        setSelectedProviderProfileId(options?.providerId ?? null);
+      }
+      const nextUrl = routeToPath(nextRoute, {
+        trackingCode: code,
+        providerId: options?.providerId ?? null,
+      });
       const method = options?.replace ? "replaceState" : "pushState";
       if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
         window.history[method](window.history.state, "", nextUrl);
@@ -132,6 +149,7 @@ function App() {
   useEffect(() => {
     const handlePopState = () => {
       setRoute(parseRoute(window.location.pathname, window.location.search));
+      setSelectedProviderProfileId(parseProviderIdFromPath(window.location.pathname));
       setInitialTrackingCode(readTrackingCodeFromSearch(window.location.search));
     };
     window.addEventListener("popstate", handlePopState);
@@ -146,7 +164,12 @@ function App() {
     if (!auth.authenticated) {
       if (lastSubjectRef.current !== null) {
         lastSubjectRef.current = null;
-        if (route === "provider" || route === "staff" || route === "admin") {
+        if (
+          route === "provider" ||
+          route === "staff" ||
+          route === "admin" ||
+          route === "dashboard"
+        ) {
           navigateTo("landing", { replace: true });
         }
       }
@@ -161,7 +184,7 @@ function App() {
       const nextRoute = resolvePostAuthRoute(route, {
         roles: auth.roles,
         permissions: auth.permissions,
-      });
+      }, { preserveSelectionRoute: preservingSelectionRef.current });
       if (nextRoute !== route && nextRoute !== "legal") {
         navigateTo(nextRoute, { replace: true });
       }
@@ -470,9 +493,24 @@ function App() {
     }
   }
 
+  async function requestPatientAuth(): Promise<boolean> {
+    preservingSelectionRef.current = true;
+    try {
+      return await auth.login({ role: "patient", screenHint: "signup" });
+    } finally {
+      preservingSelectionRef.current = false;
+    }
+  }
+
   async function handleSelectProvider(providerId: string) {
     if (!sessionId) {
       return;
+    }
+    if (!publicDemo && !auth.authenticated) {
+      const signedIn = await requestPatientAuth();
+      if (!signedIn) {
+        return;
+      }
     }
     setLoading(true);
     setError(null);
@@ -666,11 +704,69 @@ function App() {
     );
   }
 
+  if (route === "providers") {
+    return (
+      <Suspense fallback={<p role="status">Loading verified providers…</p>}>
+        <LazyProviderDirectory
+          onBack={returnHome}
+          onStartCare={() => navigateTo("care")}
+          onGoToDashboard={() => navigateTo("dashboard")}
+          onSelectProvider={(providerId) =>
+            navigateTo("providerProfile", { providerId })
+          }
+        />
+      </Suspense>
+    );
+  }
+
+  if (route === "providerProfile" && selectedProviderProfileId) {
+    return (
+      <Suspense fallback={<p role="status">Loading provider profile…</p>}>
+        <LazyProviderProfile
+          providerId={selectedProviderProfileId}
+          onBack={returnHome}
+          onSelectProvider={(id) =>
+            id
+              ? navigateTo("providerProfile", { providerId: id })
+              : navigateTo("providers")
+          }
+          onGoToDashboard={() => navigateTo("dashboard")}
+          onTrackCode={(code) => navigateTo("track", { trackingCode: code })}
+          onRequestPatientAuth={requestPatientAuth}
+        />
+      </Suspense>
+    );
+  }
+
+  if (route === "dashboard") {
+    return (
+      <Suspense fallback={<p role="status">Loading care dashboard…</p>}>
+        <LazyPatientDashboard
+          key={auth.subject ?? "anon"}
+          onBack={returnHome}
+          onBrowseProviders={() => navigateTo("providers")}
+          onOpenProviderProfile={(providerId) =>
+            navigateTo("providerProfile", { providerId })
+          }
+          onTrackCode={(code) => navigateTo("track", { trackingCode: code })}
+        />
+      </Suspense>
+    );
+  }
+
   if (route === "landing") {
+    const showPatientDashboard =
+      auth.authenticated &&
+      isPatientIdentity({ roles: auth.roles, permissions: auth.permissions });
     return (
       <LandingPage
         onStartCare={() => navigateTo("care")}
+        onBrowseProviders={() => navigateTo("providers")}
         onTrackRequest={() => navigateTo("track")}
+        onPatientDashboard={() => navigateTo("dashboard")}
+        onPatientSignup={() =>
+          void auth.login({ role: "patient", screenHint: "signup" })
+        }
         onRunDemo={publicDemo ? openDemoWorkspace : undefined}
         publicDemo={publicDemo}
         onProviderApply={() => navigateTo("provider")}
@@ -680,6 +776,7 @@ function App() {
         onProviderSignup={() =>
           void auth.login({ role: "provider_applicant", screenHint: "signup" })
         }
+        showPatientDashboard={showPatientDashboard}
         showStaffPortal={
           auth.permissions.includes("read:operator") ||
           auth.permissions.includes("manage:providers") ||
@@ -709,6 +806,23 @@ function App() {
         <span>
           ZENKAI <i /> CARE NAVIGATOR
         </span>
+        <button
+          type="button"
+          className="ghost-button"
+          onClick={() => navigateTo("providers")}
+        >
+          Browse providers
+        </button>
+        {auth.authenticated &&
+        isPatientIdentity({ roles: auth.roles, permissions: auth.permissions }) ? (
+          <button
+            type="button"
+            className="ghost-button"
+            onClick={() => navigateTo("dashboard")}
+          >
+            My dashboard
+          </button>
+        ) : null}
         <button
           type="button"
           className="ghost-button"
@@ -963,15 +1077,28 @@ function App() {
                         </a>
                       </p>
                     ) : null}
-                    <button
-                      type="button"
-                      disabled={loading || Boolean(referralStatus)}
-                      onClick={() => void handleSelectProvider(match.provider_id)}
-                    >
-                      {selectedProviderId === match.provider_id
-                        ? "Selected"
-                        : "Choose this provider"}
-                    </button>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                      {match.verification_status === "verified" ? (
+                        <button
+                          type="button"
+                          className="ghost-button"
+                          onClick={() =>
+                            navigateTo("providerProfile", { providerId: match.provider_id })
+                          }
+                        >
+                          Open profile & book dates
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        disabled={loading || Boolean(referralStatus)}
+                        onClick={() => void handleSelectProvider(match.provider_id)}
+                      >
+                        {selectedProviderId === match.provider_id
+                          ? "Selected"
+                          : "Choose this provider"}
+                      </button>
+                    </div>
                   </article>
                 ))}
               </div>

@@ -1,20 +1,32 @@
 import { Suspense, lazy, useCallback, useEffect, useState, type FormEvent } from "react";
 
 import {
+  approveAdminRequest,
+  contactComplaintUser,
   deactivateProvider,
+  formatRequestStatusLabel,
   getAdminAnalytics,
+  getAdminComplaintsPage,
   getAdminDashboard,
   getAdminProviderApplicationDetail,
   getAdminProviderApplicationsPage,
   getAdminProviders,
   getAdminReferralsPage,
+  getAdminRequestsPage,
   getAdminUsersPage,
+  markAdminRequestSeen,
+  reassignAdminComplaint,
+  reassignAdminRequest,
+  rejectAdminRequest,
+  resolveAdminComplaint,
   reviewProviderApplication,
 } from "./api";
 import type {
   AdminAnalytics,
   AdminDashboard as AdminDashboardData,
   AdminUser,
+  CareRequestDetail,
+  ComplaintDetail,
   PaginatedResponse,
   ProviderApplication,
   ProviderListing,
@@ -25,6 +37,7 @@ import { useAuthSession } from "./authContext";
 import { isPublicDemoMode } from "./demoMode";
 import NotificationBell from "./NotificationBell";
 import { LiveStatusBadge, NoAccessPrompt, PortalHeader, SignInPrompt } from "./PortalPages";
+import RequestTimeline from "./RequestTimeline";
 import { useLiveEvents, type LiveConnectionState } from "./useLiveEvents";
 import "./PortalPages.css";
 
@@ -79,6 +92,32 @@ export type AdminDashboardViewProps = {
   referralsPage: PaginatedResponse<ReferralQueueItem>;
   usersPage: PaginatedResponse<AdminUser>;
   listings: ProviderListing[];
+  requestsPage?: PaginatedResponse<CareRequestDetail>;
+  requestStatusFilter?: string;
+  onRequestStatusFilterChange?: (value: string) => void;
+  requestSearch?: string;
+  onRequestSearchChange?: (value: string) => void;
+  requestOverdueOnly?: boolean;
+  onRequestOverdueOnlyChange?: (value: boolean) => void;
+  requestPage?: number;
+  onRequestPageChange?: (page: number) => void;
+  onOpenRequestDetail?: (request: CareRequestDetail) => void;
+  onMarkRequestSeen?: (requestId: string) => void;
+  onApproveRequest?: (requestId: string) => void;
+  onStartRejectRequest?: (request: CareRequestDetail) => void;
+  onStartReassignRequest?: (request: CareRequestDetail) => void;
+  savingRequestId?: string | null;
+  complaintsPage?: PaginatedResponse<ComplaintDetail>;
+  complaintStatusFilter?: string;
+  onComplaintStatusFilterChange?: (value: string) => void;
+  complaintSearch?: string;
+  onComplaintSearchChange?: (value: string) => void;
+  complaintPage?: number;
+  onComplaintPageChange?: (page: number) => void;
+  onStartComplaintAction?: (
+    complaint: ComplaintDetail,
+    action: "reassign" | "contact" | "resolve",
+  ) => void;
   headerMeta?: React.ReactNode;
 };
 
@@ -134,8 +173,33 @@ export function AdminDashboardView({
   referralsPage,
   usersPage,
   listings,
+  requestsPage,
+  requestStatusFilter = "all",
+  onRequestStatusFilterChange,
+  requestSearch = "",
+  onRequestSearchChange,
+  requestOverdueOnly = false,
+  onRequestOverdueOnlyChange,
+  requestPage = 1,
+  onRequestPageChange,
+  onOpenRequestDetail,
+  onMarkRequestSeen,
+  onApproveRequest,
+  onStartRejectRequest,
+  onStartReassignRequest,
+  savingRequestId,
+  complaintsPage,
+  complaintStatusFilter = "all",
+  onComplaintStatusFilterChange,
+  complaintSearch = "",
+  onComplaintSearchChange,
+  complaintPage = 1,
+  onComplaintPageChange,
+  onStartComplaintAction,
   headerMeta,
 }: AdminDashboardViewProps) {
+  const safeRequestsPage = requestsPage ?? emptyPage<CareRequestDetail>();
+  const safeComplaintsPage = complaintsPage ?? emptyPage<ComplaintDetail>();
   const totalReferrals = dashboard
     ? Object.values(dashboard.referrals).reduce((sum, count) => sum + count, 0)
     : 0;
@@ -225,6 +289,11 @@ export function AdminDashboardView({
               <small>
                 {dashboard.referrals.provider_accepted ?? 0} accepted of decided referrals
               </small>
+            </article>
+            <article className="admin-stat-card">
+              <span>Open Complaints</span>
+              <strong>{dashboard.open_complaints ?? 0}</strong>
+              <small>{dashboard.overdue_requests ?? 0} overdue flagged requests</small>
             </article>
           </section>
         ) : (
@@ -428,6 +497,323 @@ export function AdminDashboardView({
         <section className="portal-card">
           <div className="portal-section-header">
             <div>
+              <h2>Care Requests Queue ({safeRequestsPage.total})</h2>
+              <p className="portal-muted">
+                Review incoming patient care requests first, verify availability, and approve, reject, or reassign providers.
+              </p>
+            </div>
+            <div className="portal-filter-row">
+              {onRequestSearchChange ? (
+                <input
+                  type="search"
+                  className="portal-search-input"
+                  placeholder="Search ZK ID, patient, summary…"
+                  value={requestSearch}
+                  onChange={(event) => onRequestSearchChange(event.target.value)}
+                  aria-label="Search care requests"
+                />
+              ) : null}
+              {onRequestStatusFilterChange ? (
+                <select
+                  value={requestStatusFilter}
+                  onChange={(event) => onRequestStatusFilterChange(event.target.value)}
+                  aria-label="Filter care requests by status"
+                >
+                  <option value="all">All statuses</option>
+                  <option value="submitted">Submitted</option>
+                  <option value="seen_by_admin">Seen by admin</option>
+                  <option value="sent_to_provider">Sent to provider</option>
+                  <option value="seen_by_provider">Seen by provider</option>
+                  <option value="accepted_by_provider">Accepted by provider</option>
+                  <option value="rejected_by_provider">Rejected by provider</option>
+                  <option value="rejected_by_admin">Rejected by admin</option>
+                  <option value="provider_unavailable">Provider unavailable</option>
+                  <option value="complaint_raised">Complaint raised</option>
+                  <option value="withdrawn">Withdrawn</option>
+                </select>
+              ) : null}
+              {onRequestOverdueOnlyChange ? (
+                <label className="portal-inline-label">
+                  <input
+                    type="checkbox"
+                    checked={requestOverdueOnly}
+                    onChange={(event) => onRequestOverdueOnlyChange(event.target.checked)}
+                  />
+                  Overdue only
+                </label>
+              ) : null}
+            </div>
+          </div>
+
+          {safeRequestsPage.items.length === 0 ? (
+            <p className="portal-empty-state">No care requests yet matching this filter.</p>
+          ) : (
+            <div className="portal-table-wrap">
+              <table className="portal-table">
+                <thead>
+                  <tr>
+                    <th>Request ID</th>
+                    <th>Patient & Dates</th>
+                    <th>Provider</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {safeRequestsPage.items.map((req) => {
+                    const code = req.request_code ?? req.tracking_code ?? req.id.slice(0, 8);
+                    const isBusy = savingRequestId === req.id;
+                    const canApproveOrReject =
+                      req.status === "submitted" ||
+                      req.status === "seen_by_admin" ||
+                      req.status === "pending_operator_review";
+                    return (
+                      <tr key={req.id}>
+                        <td>
+                          <code>{code}</code>
+                          {req.flagged_overdue_at ? (
+                            <div className="portal-cell-sub">Overdue alert</div>
+                          ) : null}
+                        </td>
+                        <td>
+                          <strong>{req.patient_name ?? "Patient"}</strong>
+                          <div className="portal-cell-sub">
+                            {req.care_start_date ?? "Flexible"}
+                            {req.care_end_date ? ` – ${req.care_end_date}` : ""}
+                          </div>
+                        </td>
+                        <td>{req.provider_name ?? req.provider_id}</td>
+                        <td>
+                          <span className={`status-tag status-${req.status}`}>
+                            {formatRequestStatusLabel(req.status)}
+                          </span>
+                        </td>
+                        <td>
+                          <div className="portal-table-actions">
+                            {onOpenRequestDetail ? (
+                              <button
+                                type="button"
+                                className="portal-secondary-button"
+                                onClick={() => onOpenRequestDetail(req)}
+                              >
+                                Timeline
+                              </button>
+                            ) : null}
+                            {req.status === "submitted" && onMarkRequestSeen ? (
+                              <button
+                                type="button"
+                                className="portal-secondary-button"
+                                disabled={isBusy}
+                                onClick={() => onMarkRequestSeen(req.id)}
+                              >
+                                Seen
+                              </button>
+                            ) : null}
+                            {canApproveOrReject && onApproveRequest ? (
+                              <button
+                                type="button"
+                                className="portal-primary"
+                                disabled={isBusy}
+                                onClick={() => onApproveRequest(req.id)}
+                              >
+                                {isBusy ? "Saving…" : "Approve"}
+                              </button>
+                            ) : null}
+                            {canApproveOrReject && onStartRejectRequest ? (
+                              <button
+                                type="button"
+                                className="portal-danger"
+                                disabled={isBusy}
+                                onClick={() => onStartRejectRequest(req)}
+                              >
+                                Reject
+                              </button>
+                            ) : null}
+                            {onStartReassignRequest &&
+                            req.status !== "accepted_by_provider" &&
+                            req.status !== "withdrawn" &&
+                            req.status !== "completed" &&
+                            req.status !== "cancelled" ? (
+                              <button
+                                type="button"
+                                className="portal-secondary-button"
+                                disabled={isBusy}
+                                onClick={() => onStartReassignRequest(req)}
+                              >
+                                Reassign
+                              </button>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {onRequestPageChange ? (
+            <div className="portal-pagination">
+              <span>
+                Page {safeRequestsPage.page} of {safeRequestsPage.total_pages}
+              </span>
+              <div>
+                <button
+                  type="button"
+                  className="portal-secondary-button"
+                  disabled={requestPage <= 1 || loading}
+                  onClick={() => onRequestPageChange(requestPage - 1)}
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  className="portal-secondary-button"
+                  disabled={requestPage >= safeRequestsPage.total_pages || loading}
+                  onClick={() => onRequestPageChange(requestPage + 1)}
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </section>
+
+        <section className="portal-card">
+          <div className="portal-section-header">
+            <div>
+              <h2>Emergency Complaints ({safeComplaintsPage.total})</h2>
+              <p className="portal-muted">
+                Manage escalated complaints (over 72h overdue): reassign providers, message families, or close with resolution notes.
+              </p>
+            </div>
+            <div className="portal-filter-row">
+              {onComplaintSearchChange ? (
+                <input
+                  type="search"
+                  className="portal-search-input"
+                  placeholder="Search ZK ID, patient, reason…"
+                  value={complaintSearch}
+                  onChange={(event) => onComplaintSearchChange(event.target.value)}
+                  aria-label="Search complaints"
+                />
+              ) : null}
+              {onComplaintStatusFilterChange ? (
+                <select
+                  value={complaintStatusFilter}
+                  onChange={(event) => onComplaintStatusFilterChange(event.target.value)}
+                  aria-label="Filter complaints by status"
+                >
+                  <option value="all">All statuses</option>
+                  <option value="open">Open</option>
+                  <option value="resolved">Resolved</option>
+                  <option value="closed">Closed</option>
+                </select>
+              ) : null}
+            </div>
+          </div>
+
+          {safeComplaintsPage.items.length === 0 ? (
+            <p className="portal-empty-state">No complaints yet matching this filter.</p>
+          ) : (
+            <div className="portal-table-wrap">
+              <table className="portal-table">
+                <thead>
+                  <tr>
+                    <th>Request ID</th>
+                    <th>Patient & Reason</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {safeComplaintsPage.items.map((complaint) => (
+                    <tr key={complaint.id}>
+                      <td>
+                        <code>{complaint.request_code ?? complaint.referral_id.slice(0, 8)}</code>
+                        <div className="portal-cell-sub">{complaint.provider_name ?? "Provider"}</div>
+                      </td>
+                      <td>
+                        <strong>{complaint.patient_name ?? "Patient"}</strong>
+                        <div className="portal-cell-sub">{complaint.reason}</div>
+                        {complaint.resolution_note ? (
+                          <div className="portal-cell-sub">Note: {complaint.resolution_note}</div>
+                        ) : null}
+                      </td>
+                      <td>
+                        <span className={`status-tag status-${complaint.status}`}>
+                          {complaint.status}
+                        </span>
+                      </td>
+                      <td>
+                        {onStartComplaintAction ? (
+                          <div className="portal-table-actions">
+                            <button
+                              type="button"
+                              className="portal-secondary-button"
+                              onClick={() => onStartComplaintAction(complaint, "contact")}
+                            >
+                              Contact user
+                            </button>
+                            {complaint.status === "open" ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="portal-secondary-button"
+                                  onClick={() => onStartComplaintAction(complaint, "reassign")}
+                                >
+                                  Reassign
+                                </button>
+                                <button
+                                  type="button"
+                                  className="portal-primary"
+                                  onClick={() => onStartComplaintAction(complaint, "resolve")}
+                                >
+                                  Resolve
+                                </button>
+                              </>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {onComplaintPageChange ? (
+            <div className="portal-pagination">
+              <span>
+                Page {safeComplaintsPage.page} of {safeComplaintsPage.total_pages}
+              </span>
+              <div>
+                <button
+                  type="button"
+                  className="portal-secondary-button"
+                  disabled={complaintPage <= 1 || loading}
+                  onClick={() => onComplaintPageChange(complaintPage - 1)}
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  className="portal-secondary-button"
+                  disabled={complaintPage >= safeComplaintsPage.total_pages || loading}
+                  onClick={() => onComplaintPageChange(complaintPage + 1)}
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </section>
+
+        <section className="portal-card">
+          <div className="portal-section-header">
+            <div>
               <h2>Referral Queue ({referralsPage.total})</h2>
               <p className="portal-muted">Track patient referrals, tracking codes, and provider response times.</p>
             </div>
@@ -544,6 +930,7 @@ export function AdminDashboardView({
                 aria-label="Filter users by role"
               >
                 <option value="all">All roles</option>
+                <option value="patient">Patients</option>
                 <option value="provider_applicant">Provider applicants</option>
                 <option value="provider">Approved providers</option>
                 <option value="operator">Staff</option>
@@ -670,10 +1057,19 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
   const [referralPage, setReferralPage] = useState(1);
   const [userRoleFilter, setUserRoleFilter] = useState("all");
   const [userPage, setUserPage] = useState(1);
+  const [requestStatusFilter, setRequestStatusFilter] = useState("all");
+  const [requestSearch, setRequestSearch] = useState("");
+  const [requestOverdueOnly, setRequestOverdueOnly] = useState(false);
+  const [requestPage, setRequestPage] = useState(1);
+  const [complaintStatusFilter, setComplaintStatusFilter] = useState("all");
+  const [complaintSearch, setComplaintSearch] = useState("");
+  const [complaintPage, setComplaintPage] = useState(1);
 
   const [dashboard, setDashboard] = useState<AdminDashboardData | null>(null);
   const [analytics, setAnalytics] = useState<AdminAnalytics | null>(null);
   const [applicationsPage, setApplicationsPage] = useState<PaginatedResponse<ProviderApplication>>(emptyPage);
+  const [requestsPage, setRequestsPage] = useState<PaginatedResponse<CareRequestDetail>>(emptyPage);
+  const [complaintsPage, setComplaintsPage] = useState<PaginatedResponse<ComplaintDetail>>(emptyPage);
   const [referralsPage, setReferralsPage] = useState<PaginatedResponse<ReferralQueueItem>>(emptyPage);
   const [usersPage, setUsersPage] = useState<PaginatedResponse<AdminUser>>(emptyPage);
   const [listings, setListings] = useState<ProviderListing[]>([]);
@@ -682,8 +1078,27 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [savingApplicationId, setSavingApplicationId] = useState<string | null>(null);
+  const [savingRequestId, setSavingRequestId] = useState<string | null>(null);
   const [reviewModal, setReviewModal] = useState<AdminReviewModalState>(null);
   const [detailApplication, setDetailApplication] = useState<ProviderApplication | null>(null);
+  const [detailRequest, setDetailRequest] = useState<CareRequestDetail | null>(null);
+  const [requestActionModal, setRequestActionModal] = useState<{
+    request: CareRequestDetail;
+    action: "reject" | "reassign";
+    providerId: string;
+    text: string;
+    modalError: string | null;
+    submitting: boolean;
+  } | null>(null);
+  const [complaintActionModal, setComplaintActionModal] = useState<{
+    complaint: ComplaintDetail;
+    action: "reassign" | "contact" | "resolve";
+    providerId: string;
+    text: string;
+    resolveAfterReassign: boolean;
+    modalError: string | null;
+    submitting: boolean;
+  } | null>(null);
 
   const loadAll = useCallback(async (options: { silent?: boolean } = {}) => {
     const silent = options.silent ?? false;
@@ -696,6 +1111,8 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
         summary,
         series,
         appsResult,
+        reqsResult,
+        complaintsResult,
         refsResult,
         usersResult,
         providersResult,
@@ -706,6 +1123,17 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
           status: appStatusFilter,
           q: appSearch,
           page: appPage,
+        }),
+        getAdminRequestsPage(auth.getAccessToken, {
+          status: requestStatusFilter,
+          q: requestSearch,
+          overdue: requestOverdueOnly ? true : null,
+          page: requestPage,
+        }),
+        getAdminComplaintsPage(auth.getAccessToken, {
+          status: complaintStatusFilter,
+          q: complaintSearch,
+          page: complaintPage,
         }),
         getAdminReferralsPage(auth.getAccessToken, {
           status: referralStatusFilter,
@@ -721,6 +1149,8 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
       setDashboard(summary);
       setAnalytics(series);
       setApplicationsPage(appsResult);
+      setRequestsPage(reqsResult);
+      setComplaintsPage(complaintsResult);
       setReferralsPage(refsResult);
       setUsersPage(usersResult);
       setListings(providersResult);
@@ -741,10 +1171,17 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
     appSearch,
     appStatusFilter,
     auth.getAccessToken,
+    complaintPage,
+    complaintSearch,
+    complaintStatusFilter,
     days,
     referralPage,
     referralProviderFilter,
     referralStatusFilter,
+    requestOverdueOnly,
+    requestPage,
+    requestSearch,
+    requestStatusFilter,
     userPage,
     userRoleFilter,
   ]);
@@ -765,8 +1202,16 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
         setNotice("New provider application received.");
       } else if (event.type === "application_decided") {
         setNotice("Provider application updated.");
-      } else if (event.type === "referral_created" || event.type === "referral_responded") {
-        setNotice("Referral queue updated.");
+      } else if (event.type === "request_created") {
+        setNotice("New care request arrived in admin queue.");
+      } else if (event.type === "complaint_raised" || event.type === "request_overdue") {
+        setNotice("Urgent escalation / overdue alert received.");
+      } else if (
+        event.type === "request_provider_responded" ||
+        event.type === "referral_created" ||
+        event.type === "referral_responded"
+      ) {
+        setNotice("Care request queue updated.");
       }
       void loadAll({ silent: true });
     },
@@ -880,6 +1325,118 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
     }
   }
 
+  async function handleMarkRequestSeen(requestId: string) {
+    setSavingRequestId(requestId);
+    setError(null);
+    try {
+      await markAdminRequestSeen(requestId, auth.getAccessToken);
+      await loadAll({ silent: true });
+      markUpdated();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to mark request seen");
+    } finally {
+      setSavingRequestId(null);
+    }
+  }
+
+  async function handleApproveRequest(requestId: string) {
+    setSavingRequestId(requestId);
+    setError(null);
+    try {
+      await approveAdminRequest(requestId, "Approved by administrator.", auth.getAccessToken);
+      setNotice("Care request approved and forwarded to provider.");
+      await loadAll({ silent: true });
+      markUpdated();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to approve care request");
+    } finally {
+      setSavingRequestId(null);
+    }
+  }
+
+  async function handleSubmitRequestAction(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!requestActionModal) {
+      return;
+    }
+    const { request, action, providerId, text } = requestActionModal;
+    const trimmed = text.trim();
+    if (action === "reject" && trimmed.length < 3) {
+      setRequestActionModal((curr) =>
+        curr ? { ...curr, modalError: "Rejection reason must be at least 3 characters." } : null,
+      );
+      return;
+    }
+    if (action === "reassign" && !providerId) {
+      setRequestActionModal((curr) =>
+        curr ? { ...curr, modalError: "Select a verified provider to reassign." } : null,
+      );
+      return;
+    }
+    setRequestActionModal((curr) => (curr ? { ...curr, submitting: true, modalError: null } : null));
+    try {
+      if (action === "reject") {
+        await rejectAdminRequest(request.id, trimmed, auth.getAccessToken);
+        setNotice(`Rejected request ${request.request_code ?? request.id}.`);
+      } else {
+        await reassignAdminRequest(request.id, providerId, trimmed, auth.getAccessToken);
+        setNotice(`Reassigned request ${request.request_code ?? request.id}.`);
+      }
+      setRequestActionModal(null);
+      await loadAll({ silent: true });
+      markUpdated();
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : "Unable to update request";
+      setRequestActionModal((curr) => (curr ? { ...curr, submitting: false, modalError: msg } : null));
+    }
+  }
+
+  async function handleSubmitComplaintAction(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!complaintActionModal) {
+      return;
+    }
+    const { complaint, action, providerId, text, resolveAfterReassign } = complaintActionModal;
+    const trimmed = text.trim();
+    if ((action === "contact" || action === "resolve") && trimmed.length < 3) {
+      setComplaintActionModal((curr) =>
+        curr ? { ...curr, modalError: "Please enter at least 3 characters." } : null,
+      );
+      return;
+    }
+    if (action === "reassign" && !providerId) {
+      setComplaintActionModal((curr) =>
+        curr ? { ...curr, modalError: "Select a verified provider." } : null,
+      );
+      return;
+    }
+    setComplaintActionModal((curr) => (curr ? { ...curr, submitting: true, modalError: null } : null));
+    try {
+      if (action === "contact") {
+        await contactComplaintUser(complaint.id, trimmed, auth.getAccessToken);
+        setNotice("Coordinator message sent to patient.");
+      } else if (action === "resolve") {
+        await resolveAdminComplaint(complaint.id, trimmed, "resolved", auth.getAccessToken);
+        setNotice("Complaint marked resolved.");
+      } else {
+        await reassignAdminComplaint(
+          complaint.id,
+          providerId,
+          trimmed,
+          resolveAfterReassign,
+          auth.getAccessToken,
+        );
+        setNotice("Complaint request reassigned.");
+      }
+      setComplaintActionModal(null);
+      await loadAll({ silent: true });
+      markUpdated();
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : "Unable to perform complaint action";
+      setComplaintActionModal((curr) => (curr ? { ...curr, submitting: false, modalError: msg } : null));
+    }
+  }
+
   if (auth.accountLoading || !auth.authenticated) {
     return (
       <div className="portal-shell">
@@ -977,6 +1534,77 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
         referralsPage={referralsPage}
         usersPage={usersPage}
         listings={listings}
+        requestsPage={requestsPage}
+        requestStatusFilter={requestStatusFilter}
+        onRequestStatusFilterChange={(value) => {
+          setRequestStatusFilter(value);
+          setRequestPage(1);
+        }}
+        requestSearch={requestSearch}
+        onRequestSearchChange={(value) => {
+          setRequestSearch(value);
+          setRequestPage(1);
+        }}
+        requestOverdueOnly={requestOverdueOnly}
+        onRequestOverdueOnlyChange={(value) => {
+          setRequestOverdueOnly(value);
+          setRequestPage(1);
+        }}
+        requestPage={requestPage}
+        onRequestPageChange={setRequestPage}
+        onOpenRequestDetail={(req) => setDetailRequest(req)}
+        onMarkRequestSeen={(id) => void handleMarkRequestSeen(id)}
+        onApproveRequest={(id) => void handleApproveRequest(id)}
+        onStartRejectRequest={(req) =>
+          setRequestActionModal({
+            request: req,
+            action: "reject",
+            providerId: req.provider_id,
+            text: "",
+            modalError: null,
+            submitting: false,
+          })
+        }
+        onStartReassignRequest={(req) => {
+          const activeVerified = listings.filter((item) => item.is_active && item.verification_status === "verified");
+          setRequestActionModal({
+            request: req,
+            action: "reassign",
+            providerId: activeVerified.find((p) => p.id !== req.provider_id)?.id ?? activeVerified[0]?.id ?? "",
+            text: "",
+            modalError: null,
+            submitting: false,
+          });
+        }}
+        savingRequestId={savingRequestId}
+        complaintsPage={complaintsPage}
+        complaintStatusFilter={complaintStatusFilter}
+        onComplaintStatusFilterChange={(value) => {
+          setComplaintStatusFilter(value);
+          setComplaintPage(1);
+        }}
+        complaintSearch={complaintSearch}
+        onComplaintSearchChange={(value) => {
+          setComplaintSearch(value);
+          setComplaintPage(1);
+        }}
+        complaintPage={complaintPage}
+        onComplaintPageChange={setComplaintPage}
+        onStartComplaintAction={(complaint, action) => {
+          const activeVerified = listings.filter((item) => item.is_active && item.verification_status === "verified");
+          setComplaintActionModal({
+            complaint,
+            action,
+            providerId:
+              activeVerified.find((p) => p.id !== complaint.provider_id)?.id ??
+              activeVerified[0]?.id ??
+              "",
+            text: "",
+            resolveAfterReassign: true,
+            modalError: null,
+            submitting: false,
+          });
+        }}
         headerMeta={<NotificationBell />}
       />
 
@@ -1104,6 +1732,203 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
               ) : null}
             </dl>
           </aside>
+        </div>
+      ) : null}
+
+      {detailRequest ? (
+        <div className="portal-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Request timeline details">
+          <aside className="portal-drawer-card">
+            <div className="portal-section-header">
+              <div>
+                <h3>Request {detailRequest.request_code ?? detailRequest.tracking_code}</h3>
+                <span className={`status-tag status-${detailRequest.status}`}>
+                  {formatRequestStatusLabel(detailRequest.status)}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="portal-secondary-button"
+                onClick={() => setDetailRequest(null)}
+              >
+                Close
+              </button>
+            </div>
+            <dl className="portal-detail-grid">
+              <dt>Patient</dt>
+              <dd>
+                {detailRequest.patient_name} ({detailRequest.patient_phone ?? "—"}
+                {detailRequest.patient_email ? `, ${detailRequest.patient_email}` : ""})
+              </dd>
+              <dt>Provider</dt>
+              <dd>{detailRequest.provider_name ?? detailRequest.provider_id}</dd>
+              <dt>Dates</dt>
+              <dd>
+                {detailRequest.care_start_date ?? "Flexible"}
+                {detailRequest.care_end_date ? ` – ${detailRequest.care_end_date}` : ""}
+              </dd>
+              <dt>Summary</dt>
+              <dd>{detailRequest.care_summary ?? "—"}</dd>
+            </dl>
+            <RequestTimeline currentStatus={detailRequest.status} events={detailRequest.events} />
+          </aside>
+        </div>
+      ) : null}
+
+      {requestActionModal ? (
+        <div className="portal-modal-backdrop" role="dialog" aria-modal="true" aria-label="Manage care request">
+          <form className="portal-modal-card" onSubmit={(ev) => void handleSubmitRequestAction(ev)}>
+            <h3>
+              {requestActionModal.action === "reject"
+                ? `Reject request ${requestActionModal.request.request_code ?? ""}?`
+                : `Reassign request ${requestActionModal.request.request_code ?? ""}`}
+            </h3>
+            {requestActionModal.action === "reassign" ? (
+              <label>
+                Target verified provider
+                <select
+                  required
+                  value={requestActionModal.providerId}
+                  onChange={(event) =>
+                    setRequestActionModal((curr) =>
+                      curr ? { ...curr, providerId: event.target.value, modalError: null } : null,
+                    )
+                  }
+                >
+                  <option value="">Select provider…</option>
+                  {listings
+                    .filter((item) => item.is_active && item.verification_status === "verified")
+                    .map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name} ({item.city})
+                      </option>
+                    ))}
+                </select>
+              </label>
+            ) : null}
+            <label>
+              {requestActionModal.action === "reject"
+                ? "Rejection reason (required)"
+                : "Coordinator note (optional)"}
+              <textarea
+                rows={3}
+                required={requestActionModal.action === "reject"}
+                value={requestActionModal.text}
+                onChange={(event) =>
+                  setRequestActionModal((curr) =>
+                    curr ? { ...curr, text: event.target.value, modalError: null } : null,
+                  )
+                }
+              />
+            </label>
+            {requestActionModal.modalError ? (
+              <div className="portal-error-banner" role="alert">
+                <span>{requestActionModal.modalError}</span>
+              </div>
+            ) : null}
+            <div className="portal-modal-actions">
+              <button
+                type="button"
+                className="portal-secondary-button"
+                disabled={requestActionModal.submitting}
+                onClick={() => setRequestActionModal(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className={requestActionModal.action === "reject" ? "portal-danger" : "portal-primary"}
+                disabled={requestActionModal.submitting}
+              >
+                {requestActionModal.submitting ? "Saving…" : "Confirm"}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+
+      {complaintActionModal ? (
+        <div className="portal-modal-backdrop" role="dialog" aria-modal="true" aria-label="Manage emergency complaint">
+          <form className="portal-modal-card" onSubmit={(ev) => void handleSubmitComplaintAction(ev)}>
+            <h3>
+              {complaintActionModal.action === "contact"
+                ? `Message user for ${complaintActionModal.complaint.request_code ?? ""}`
+                : complaintActionModal.action === "resolve"
+                  ? `Resolve complaint for ${complaintActionModal.complaint.request_code ?? ""}`
+                  : `Reassign complaint ${complaintActionModal.complaint.request_code ?? ""}`}
+            </h3>
+            {complaintActionModal.action === "reassign" ? (
+              <>
+                <label>
+                  Target verified provider
+                  <select
+                    required
+                    value={complaintActionModal.providerId}
+                    onChange={(event) =>
+                      setComplaintActionModal((curr) =>
+                        curr ? { ...curr, providerId: event.target.value, modalError: null } : null,
+                      )
+                    }
+                  >
+                    <option value="">Select provider…</option>
+                    {listings
+                      .filter((item) => item.is_active && item.verification_status === "verified")
+                      .map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name} ({item.city})
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                  <input
+                    type="checkbox"
+                    checked={complaintActionModal.resolveAfterReassign}
+                    onChange={(event) =>
+                      setComplaintActionModal((curr) =>
+                        curr ? { ...curr, resolveAfterReassign: event.target.checked } : null,
+                      )
+                    }
+                  />
+                  Mark complaint resolved after reassigning
+                </label>
+              </>
+            ) : null}
+            <label>
+              {complaintActionModal.action === "contact"
+                ? "Message to patient (required)"
+                : complaintActionModal.action === "resolve"
+                  ? "Resolution note (required)"
+                  : "Note (optional)"}
+              <textarea
+                rows={3}
+                required={complaintActionModal.action !== "reassign"}
+                value={complaintActionModal.text}
+                onChange={(event) =>
+                  setComplaintActionModal((curr) =>
+                    curr ? { ...curr, text: event.target.value, modalError: null } : null,
+                  )
+                }
+              />
+            </label>
+            {complaintActionModal.modalError ? (
+              <div className="portal-error-banner" role="alert">
+                <span>{complaintActionModal.modalError}</span>
+              </div>
+            ) : null}
+            <div className="portal-modal-actions">
+              <button
+                type="button"
+                className="portal-secondary-button"
+                disabled={complaintActionModal.submitting}
+                onClick={() => setComplaintActionModal(null)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="portal-primary" disabled={complaintActionModal.submitting}>
+                {complaintActionModal.submitting ? "Saving…" : "Submit"}
+              </button>
+            </div>
+          </form>
         </div>
       ) : null}
     </>

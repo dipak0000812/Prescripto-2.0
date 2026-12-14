@@ -12,6 +12,7 @@ import {
   COOKIE_AUTH_TOKEN,
   authLogin,
   authLogout,
+  authPatientSignup,
   authSignup,
   fetchAuthMe,
   type AccountSummary,
@@ -25,6 +26,7 @@ import "./AuthModal.css";
 
 type AuthMode = "login" | "signup";
 type SignupRole = "provider_applicant";
+export type AuthRegistrationRole = "patient" | SignupRole;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Unable to authenticate";
@@ -33,6 +35,7 @@ function errorMessage(error: unknown): string {
 export function AuthModal({
   open,
   mode,
+  defaultSignupRole = "provider_applicant",
   onModeChange,
   onClose,
   onSubmitLogin,
@@ -40,6 +43,7 @@ export function AuthModal({
 }: {
   open: boolean;
   mode: AuthMode;
+  defaultSignupRole?: AuthRegistrationRole;
   onModeChange: (mode: AuthMode) => void;
   onClose: () => void;
   onSubmitLogin: (email: string, password: string) => Promise<void>;
@@ -47,12 +51,13 @@ export function AuthModal({
     email: string,
     password: string,
     fullName: string,
-    role: SignupRole,
+    role: AuthRegistrationRole,
   ) => Promise<void>;
 }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
+  const [signupRole, setSignupRole] = useState<AuthRegistrationRole>(defaultSignupRole);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -79,7 +84,7 @@ export function AuthModal({
     setError(null);
     try {
       if (mode === "signup") {
-        await onSubmitSignup(email, password, fullName, "provider_applicant");
+        await onSubmitSignup(email, password, fullName, signupRole);
       } else {
         await onSubmitLogin(email, password);
       }
@@ -114,7 +119,11 @@ export function AuthModal({
           <div>
             <p className="auth-modal-kicker">ZENKAI PORTAL ACCESS</p>
             <h2 id="zenkai-auth-title">
-              {mode === "signup" ? "Create provider account" : "Sign in to Zenkai"}
+              {mode === "signup"
+                ? signupRole === "patient"
+                  ? "Register as a patient"
+                  : "Create provider account"
+                : "Sign in to Zenkai"}
             </h2>
           </div>
           <button
@@ -156,7 +165,7 @@ export function AuthModal({
               onModeChange("signup");
             }}
           >
-            Create provider account
+            {signupRole === "patient" ? "Register as patient" : "Create provider account"}
           </button>
         </div>
 
@@ -167,11 +176,43 @@ export function AuthModal({
         >
           {mode === "signup" ? (
             <>
+              <div className="auth-modal-tabs" role="group" aria-label="Account role">
+                <button
+                  type="button"
+                  className={signupRole === "patient" ? "active" : ""}
+                  onClick={() => {
+                    setEmail("");
+                    setFullName("");
+                    setPassword("");
+                    setError(null);
+                    setSignupRole("patient");
+                  }}
+                >
+                  Care Seeker (Patient)
+                </button>
+                <button
+                  type="button"
+                  className={signupRole === "provider_applicant" ? "active" : ""}
+                  onClick={() => {
+                    setEmail("");
+                    setFullName("");
+                    setPassword("");
+                    setError(null);
+                    setSignupRole("provider_applicant");
+                  }}
+                >
+                  Care Provider Org
+                </button>
+              </div>
               <p className="auth-modal-subtitle">
-                Public registration is for care-provider organizations joining the Zenkai network.
+                {signupRole === "patient"
+                  ? "Register as a patient or family caregiver to book verified providers, track ZK requests, and raise escalations."
+                  : "Public provider registration is for care-provider organizations joining the Zenkai network."}
               </p>
               <label>
-                Contact / organization representative name
+                {signupRole === "patient"
+                  ? "Full name"
+                  : "Contact / organization representative name"}
                 <input
                   type="text"
                   name="zenkai_full_name"
@@ -223,10 +264,12 @@ export function AuthModal({
           <button type="submit" className="auth-modal-submit" disabled={submitting}>
             {submitting
               ? mode === "signup"
-                ? "Creating provider account…"
+                ? "Creating account…"
                 : "Signing in…"
               : mode === "signup"
-                ? "Create provider account"
+                ? signupRole === "patient"
+                  ? "Register as patient"
+                  : "Create provider account"
                 : "Log in"}
           </button>
         </form>
@@ -239,18 +282,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const tokenRef = useRef<string | null>(null);
   const authEpochRef = useRef(0);
   const logoutPromiseRef = useRef<Promise<void> | null>(null);
-  const pendingAuthResolveRef = useRef<(() => void) | null>(null);
+  const pendingAuthResolveRef = useRef<((authenticated: boolean) => void) | null>(null);
   const [account, setAccount] = useState<AccountSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [accountError, setAccountError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<AuthMode>("login");
+  const [modalSignupRole, setModalSignupRole] = useState<AuthRegistrationRole>("provider_applicant");
   const [modalSessionKey, setModalSessionKey] = useState(0);
 
-  const resolvePendingAuth = useCallback(() => {
+  const resolvePendingAuth = useCallback((authenticated = false) => {
     const resolver = pendingAuthResolveRef.current;
     pendingAuthResolveRef.current = null;
-    resolver?.();
+    resolver?.(authenticated);
   }, []);
 
   const restoreSession = useCallback(async () => {
@@ -358,44 +402,57 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
       setModalOpen(false);
       setModalSessionKey((value) => value + 1);
-      resolvePendingAuth();
+      resolvePendingAuth(true);
     },
     [resolvePendingAuth],
   );
 
   const performSignup = useCallback(
-    async (email: string, password: string, fullName: string, role: SignupRole) => {
+    async (
+      email: string,
+      password: string,
+      fullName: string,
+      role: AuthRegistrationRole,
+    ) => {
       if (logoutPromiseRef.current) {
         await logoutPromiseRef.current;
       }
       authEpochRef.current += 1;
-      const result = await authSignup({
-        email,
-        password,
-        full_name: fullName,
-        role,
-      });
+      const result =
+        role === "patient"
+          ? await authPatientSignup({
+              email,
+              password,
+              full_name: fullName,
+            })
+          : await authSignup({
+              email,
+              password,
+              full_name: fullName,
+              role,
+            });
       tokenRef.current = result.access_token;
       setAccount(result.user);
       setAccountError(null);
       setLoading(false);
       setModalOpen(false);
       setModalSessionKey((value) => value + 1);
-      resolvePendingAuth();
+      resolvePendingAuth(true);
     },
     [resolvePendingAuth],
   );
 
   const login = useCallback(
-    async (options: AuthLoginOptions = {}) => {
+    async (options: AuthLoginOptions = {}): Promise<boolean> => {
       if (options.email && options.password) {
         await performLogin(options.email, options.password);
-        return;
+        return true;
       }
+      setModalSignupRole(options.role ?? "provider_applicant");
       setModalMode(options.screenHint === "signup" ? "signup" : "login");
       setModalSessionKey((value) => value + 1);
       setModalOpen(true);
-      await new Promise<void>((resolve) => {
+      return new Promise<boolean>((resolve) => {
         pendingAuthResolveRef.current = resolve;
       });
     },
@@ -403,7 +460,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const signup = useCallback(
-    async (options?: AuthSignupOptions) => {
+    async (options?: AuthSignupOptions): Promise<boolean> => {
       if (options) {
         await performSignup(
           options.email,
@@ -411,12 +468,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           options.full_name,
           options.role,
         );
-        return;
+        return true;
       }
+      setModalSignupRole("provider_applicant");
       setModalMode("signup");
       setModalSessionKey((value) => value + 1);
       setModalOpen(true);
-      await new Promise<void>((resolve) => {
+      return new Promise<boolean>((resolve) => {
         pendingAuthResolveRef.current = resolve;
       });
     },
@@ -431,7 +489,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setLoading(false);
     setModalOpen(false);
     setModalSessionKey((value) => value + 1);
-    resolvePendingAuth();
+    resolvePendingAuth(false);
     const request = authLogout().catch(() => {
       // Clear client session state even if network logout fails.
     });
@@ -446,7 +504,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const closeModal = useCallback(() => {
     setModalOpen(false);
     setModalSessionKey((value) => value + 1);
-    resolvePendingAuth();
+    resolvePendingAuth(false);
   }, [resolvePendingAuth]);
 
   const authenticated = account !== null;
@@ -496,6 +554,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           key={`${modalSessionKey}-${modalMode}`}
           open={modalOpen}
           mode={modalMode}
+          defaultSignupRole={modalSignupRole}
           onModeChange={setModalMode}
           onClose={closeModal}
           onSubmitLogin={performLogin}
