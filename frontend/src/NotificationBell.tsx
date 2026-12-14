@@ -17,9 +17,11 @@ export default function NotificationBell() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    setItems([]);
+    setUnreadCount(0);
+    setOpen(false);
+    setError(null);
     if (!auth.authenticated || !auth.permissions.includes("read:notifications")) {
-      setItems([]);
-      setUnreadCount(0);
       return;
     }
 
@@ -28,7 +30,7 @@ export default function NotificationBell() {
     const knownIds = new Set<string>();
 
     const applyNotification = (notification: InAppNotification) => {
-      if (knownIds.has(notification.id)) {
+      if (!active || knownIds.has(notification.id)) {
         return;
       }
       knownIds.add(notification.id);
@@ -48,6 +50,9 @@ export default function NotificationBell() {
           setError(null);
         }
       } catch (cause) {
+        if (cause instanceof DOMException && cause.name === "AbortError") {
+          return;
+        }
         if (active) {
           setError(cause instanceof Error ? cause.message : "Unable to load notifications");
         }
@@ -58,6 +63,9 @@ export default function NotificationBell() {
     const pollingTimer = window.setInterval(() => void refresh(), 30000);
     void streamNotifications(auth.getAccessToken, applyNotification, streamController.signal)
       .catch((cause: unknown) => {
+        if (cause instanceof DOMException && cause.name === "AbortError") {
+          return;
+        }
         if (active && !streamController.signal.aborted) {
           setError(cause instanceof Error ? cause.message : "Live notifications are unavailable");
         }
@@ -68,7 +76,7 @@ export default function NotificationBell() {
       streamController.abort();
       window.clearInterval(pollingTimer);
     };
-  }, [auth.authenticated, auth.getAccessToken, auth.permissions]);
+  }, [auth.authenticated, auth.subject, auth.getAccessToken, auth.permissions]);
 
   async function markRead(notification: InAppNotification) {
     if (notification.read_at) {

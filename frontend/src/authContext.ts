@@ -6,6 +6,7 @@ export type AuthSession = {
   configured: boolean;
   loading: boolean;
   authenticated: boolean;
+  subject: string | null;
   userName: string | null;
   roles: string[];
   permissions: string[];
@@ -42,6 +43,7 @@ export const unconfiguredAuthSession: AuthSession = {
   configured: false,
   loading: false,
   authenticated: false,
+  subject: null,
   userName: null,
   roles: [],
   permissions: [],

@@ -321,6 +321,7 @@ async function authErrorMessage(response: Response, fallback: string): Promise<s
 export async function fetchAuthMe(): Promise<AccountSummary | null> {
   const response = await fetch(`${API_BASE}/auth/me`, {
     credentials: "include",
+    cache: "no-store",
   });
   if (response.status === 401) {
     return null;
@@ -397,8 +398,13 @@ async function authorizedFetch(
     credentials: init.credentials ?? "include",
     headers,
   });
-  if (response.status === 401 && getAccessToken && typeof window !== "undefined") {
-    window.dispatchEvent(new Event("zenkai:auth-expired"));
+  if (
+    response.status === 401 &&
+    getAccessToken &&
+    !init.signal?.aborted &&
+    typeof window !== "undefined"
+  ) {
+    window.dispatchEvent(new CustomEvent("zenkai:auth-expired", { detail: { path } }));
   }
   return response;
 }

@@ -103,7 +103,7 @@ test("cookie and in-memory auth avoids localStorage persistence", async () => {
   assert.match(apiSource, /\/auth\/me/);
   assert.match(apiSource, /credentials:\s*["']include["']/);
   assert.match(appSource, /parseRoute\(window\.location\.pathname,\s*window\.location\.search\)/);
-  assert.match(appSource, /resolvePostAuthRoute\(route,\s*auth\)/);
+  assert.match(appSource, /resolvePostAuthRoute\(route,/);
   assert.match(appSource, /navigateTo\(nextRoute/);
   assert.match(landingSource, /authLoading \? \(/);
   assert.match(landingSource, /showSignOut \? \(/);

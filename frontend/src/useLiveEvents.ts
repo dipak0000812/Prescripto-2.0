@@ -71,11 +71,15 @@ export function useLiveEvents({
     connect();
     const pollTimer = window.setInterval(() => {
       if (!cancelled) {
-        void Promise.resolve(onPollRef.current()).then(() => {
-          if (!cancelled) {
-            setLastUpdated(new Date().toISOString());
-          }
-        });
+        void Promise.resolve(onPollRef.current())
+          .then(() => {
+            if (!cancelled) {
+              setLastUpdated(new Date().toISOString());
+            }
+          })
+          .catch(() => {
+            // Component handlers surface fetch errors via UI state; avoid unhandled rejections.
+          });
       }
     }, pollIntervalMs);
 

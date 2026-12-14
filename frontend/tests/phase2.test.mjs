@@ -416,3 +416,41 @@ test("LandingPage hides demo controls when publicDemo is false and TrackRequestV
     await cleanTrack();
   }
 });
+
+test("AuthModal never pre-populates another email or personal name placeholder and clears state on mode switch", async () => {
+  const [{ mod: authMod, cleanup }, authSource] = await Promise.all([
+    loadFrontendModule("src/auth.tsx"),
+    readFile(path.join(frontendDir, "src/auth.tsx"), "utf8"),
+  ]);
+  try {
+    const loginHtml = renderToStaticMarkup(
+      React.createElement(authMod.AuthModal, {
+        open: true,
+        mode: "login",
+        onModeChange: () => {},
+        onClose: () => {},
+        onSubmitLogin: async () => {},
+        onSubmitSignup: async () => {},
+      }),
+    );
+    assert.match(loginHtml, /autoComplete="off"/);
+    assert.doesNotMatch(loginHtml, /Dr\. Meera Joshi|meerajoshi|admin@zenkai/);
+
+    const signupHtml = renderToStaticMarkup(
+      React.createElement(authMod.AuthModal, {
+        open: true,
+        mode: "signup",
+        onModeChange: () => {},
+        onClose: () => {},
+        onSubmitLogin: async () => {},
+        onSubmitSignup: async () => {},
+      }),
+    );
+    assert.doesNotMatch(signupHtml, /Dr\. Meera Joshi|meerajoshi|admin@zenkai/);
+    assert.match(authSource, /key=\{`\$\{modalSessionKey\}-\$\{modalMode\}`\}/);
+    assert.match(authSource, /if \(logoutPromiseRef\.current\)/);
+    assert.match(authSource, /authEpochRef\.current !== expiredEpoch/);
+  } finally {
+    await cleanup();
+  }
+});

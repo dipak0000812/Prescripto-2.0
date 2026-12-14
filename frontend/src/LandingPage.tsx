@@ -292,6 +292,16 @@ export function LandingPage({
           Your secure account could not be restored: {accountError}
         </p>
       ) : null}
+      {showSignOut &&
+      !authLoading &&
+      !showProviderDashboard &&
+      !showAdminDashboard &&
+      !showStaffPortal ? (
+        <p className="landing-account-error" role="status">
+          Signed in as {userName}. This account does not have provider or admin portal access—sign
+          out and click &ldquo;Create provider account&rdquo; to register an organization.
+        </p>
+      ) : null}
 
       <main id="home">
         <section className="hero-section">

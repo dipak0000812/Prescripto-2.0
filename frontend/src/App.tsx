@@ -102,7 +102,7 @@ function App() {
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const micEnabledRef = useRef(false);
   const runDemoOnWorkspaceOpenRef = useRef(false);
-  const wasAuthenticatedRef = useRef(false);
+  const lastSubjectRef = useRef<string | null>(null);
 
   const speechSupported = useMemo(() => isSpeechSupported(), []);
   const micSupported = useMemo(() => isMicSupported(), []);
@@ -144,8 +144,8 @@ function App() {
 
   useEffect(() => {
     if (!auth.authenticated) {
-      if (wasAuthenticatedRef.current) {
-        wasAuthenticatedRef.current = false;
+      if (lastSubjectRef.current !== null) {
+        lastSubjectRef.current = null;
         if (route === "provider" || route === "staff" || route === "admin") {
           navigateTo("landing", { replace: true });
         }
@@ -155,17 +155,24 @@ function App() {
     if (auth.accountLoading) {
       return;
     }
-    if (!wasAuthenticatedRef.current) {
-      wasAuthenticatedRef.current = true;
-      const nextRoute = resolvePostAuthRoute(route, auth);
+    const currentSubject = auth.subject ?? auth.userName ?? "__authenticated__";
+    if (lastSubjectRef.current !== currentSubject) {
+      lastSubjectRef.current = currentSubject;
+      const nextRoute = resolvePostAuthRoute(route, {
+        roles: auth.roles,
+        permissions: auth.permissions,
+      });
       if (nextRoute !== route && nextRoute !== "legal") {
         navigateTo(nextRoute, { replace: true });
       }
     }
   }, [
-    auth,
     auth.accountLoading,
     auth.authenticated,
+    auth.subject,
+    auth.userName,
+    auth.roles,
+    auth.permissions,
     navigateTo,
     route,
   ]);
@@ -626,7 +633,7 @@ function App() {
   if (route === "provider") {
     return (
       <Suspense fallback={<p role="status">Loading provider dashboard…</p>}>
-        <ProviderDashboardPage onBack={returnHome} />
+        <ProviderDashboardPage key={auth.subject ?? "anon"} onBack={returnHome} />
       </Suspense>
     );
   }
@@ -634,7 +641,7 @@ function App() {
   if (route === "staff") {
     return (
       <Suspense fallback={<p role="status">Loading staff dashboard…</p>}>
-        <StaffPortalPage onBack={returnHome} />
+        <StaffPortalPage key={auth.subject ?? "anon"} onBack={returnHome} />
       </Suspense>
     );
   }
@@ -642,7 +649,7 @@ function App() {
   if (route === "admin") {
     return (
       <Suspense fallback={<p role="status">Loading admin dashboard…</p>}>
-        <AdminDashboardPage onBack={returnHome} />
+        <AdminDashboardPage key={auth.subject ?? "anon"} onBack={returnHome} />
       </Suspense>
     );
   }
@@ -709,7 +716,7 @@ function App() {
         >
           Track request
         </button>
-        <NotificationBell />
+        <NotificationBell key={auth.subject ?? "anon"} />
         {auth.authenticated ? (
           <div className="workspace-account">
             <span>{auth.userName}</span>
