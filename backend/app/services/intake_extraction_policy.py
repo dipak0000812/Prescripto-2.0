@@ -146,6 +146,41 @@ def _normalize_whitespace(text: str) -> str:
     return re.sub(r"\s+", " ", text.strip())
 
 
+_NON_NAME_WORDS = frozenset(
+    {
+        "yes",
+        "no",
+        "yeah",
+        "yep",
+        "nope",
+        "agree",
+        "ok",
+        "okay",
+        "sure",
+        "accurate",
+        "correct",
+        "confirm",
+        "confirmed",
+        "grandson",
+        "granddaughter",
+        "grandchild",
+        "grandfather",
+        "grandmother",
+        "patient",
+        "son",
+        "daughter",
+        "father",
+        "mother",
+        "spouse",
+        "wife",
+        "husband",
+        "caregiver",
+        "brother",
+        "sister",
+    }
+)
+
+
 def looks_like_person_name(text: str) -> bool:
     cleaned = _normalize_whitespace(text)
     if not cleaned or len(cleaned) > 80:
@@ -154,8 +189,13 @@ def looks_like_person_name(text: str) -> bool:
         return False
     if re.search(r"\b(pin|pincode|street|road|nagar|city|state)\b", cleaned, re.IGNORECASE):
         return False
-    words = cleaned.split()
+    lowered = cleaned.lower()
+    if re.match(r"^(?:i\s+am|i'm|my\s+|yes\b|no\b|agree\b|accurate\b|correct\b)", lowered):
+        return False
+    words = [word.strip(".,!?") for word in cleaned.split() if word.strip(".,!?")]
     if not words or len(words) > 5:
+        return False
+    if any(word.lower() in _NON_NAME_WORDS for word in words):
         return False
     return all(word[0].isalpha() for word in words if word)
 
@@ -190,12 +230,21 @@ def normalize_caller_relationship(raw: str) -> str:
     mapping = {
         "daughter": "daughter",
         "son": "son",
+        "grandson": "grandson",
+        "granddaughter": "granddaughter",
+        "grandchild": "grandchild",
         "spouse": "spouse",
         "wife": "spouse",
         "husband": "spouse",
         "child": "child",
+        "nephew": "nephew",
+        "niece": "niece",
+        "brother": "brother",
+        "sister": "sister",
+        "relative": "family member",
         "family member": "family member",
         "caregiver": "caregiver",
+        "friend": "friend",
     }
     if lowered in mapping:
         return mapping[lowered]

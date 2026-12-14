@@ -28,8 +28,23 @@ from app.services.llm_client import LlmClient, LlmError, get_llm_client
 _CARE_RECIPIENT_ROLE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bmy (?:\d{1,3}[- ]year[- ]old )?(mother|mom)\b", re.I), "mother"),
     (re.compile(r"\bmy (?:\d{1,3}[- ]year[- ]old )?(father|dad)\b", re.I), "father"),
+    (
+        re.compile(r"\b(?:my )?(?:\d{1,3}[- ]year[- ]old )?(grandfather|grandpa)\b", re.I),
+        "grandfather",
+    ),
+    (
+        re.compile(r"\b(?:my )?(?:\d{1,3}[- ]year[- ]old )?(grandmother|grandma)\b", re.I),
+        "grandmother",
+    ),
     (re.compile(r"\bmy (?:\d{1,3}[- ]year[- ]old )?(husband|wife|spouse)\b", re.I), "spouse"),
-    (re.compile(r"\bfor my (mother|mom|father|dad|parent|husband|wife|spouse)\b", re.I), ""),
+    (
+        re.compile(
+            r"\bfor my (mother|mom|father|dad|grandfather|grandmother|"
+            r"parent|husband|wife|spouse)\b",
+            re.I,
+        ),
+        "",
+    ),
 )
 
 _LONG_URGENCY_HINT_PATTERN = re.compile(
@@ -39,9 +54,16 @@ _LONG_URGENCY_HINT_PATTERN = re.compile(
 )
 
 _CALLER_RELATIONSHIP_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\bi[' ]?m (?:her|his) daughter\b", re.I), "daughter"),
-    (re.compile(r"\bi[' ]?m (?:her|his) son\b", re.I), "son"),
-    (re.compile(r"\bi[' ]?m (?:her|his) spouse\b", re.I), "spouse"),
+    (
+        re.compile(
+            r"\bi(?:'?m|\s+am)\s+(?:a|the|his|her)?\s*"
+            r"(daughter|son|spouse|wife|husband|grandson|granddaughter|grandchild|"
+            r"nephew|niece|brother|sister|relative|caregiver|friend)\b",
+            re.I,
+        ),
+        "",
+    ),
+    (re.compile(r"\b(grandson|granddaughter|grandchild|daughter|son)\b", re.I), ""),
 )
 
 
@@ -151,15 +173,23 @@ def apply_extraction_patch(
 
 
 def is_affirmative_reply(content: str) -> bool:
-    lowered = content.lower().strip()
-    return lowered.startswith("yes") or lowered in {
+    lowered = re.sub(r"[.!,]+$", "", content.lower().strip())
+    prefixes = ("yes", "i agree", "sounds accurate", "looks good", "that is accurate")
+    return lowered.startswith(prefixes) or lowered in {
         "sure",
         "ok",
         "okay",
         "yep",
         "yeah",
         "of course",
-        "i agree",
+        "agree",
+        "agreed",
+        "accurate",
+        "correct",
+        "confirmed",
+        "confirm",
+        "it is accurate",
+        "sounds good",
     }
 
 
@@ -254,12 +284,13 @@ def _normalize_urgency_text(raw: str) -> str:
 
 
 def _apply_relationship_heuristics(intake: IntakeRecord, content: str) -> None:
-    for pattern, relationship in _CALLER_RELATIONSHIP_PATTERNS:
-        if (
-            pattern.search(content)
-            and intake.caller.relationship_to_care_recipient in {None, "family member"}
-        ):
-            intake.caller.relationship_to_care_recipient = relationship
+    for pattern, fixed_rel in _CALLER_RELATIONSHIP_PATTERNS:
+        match = pattern.search(content)
+        if not match:
+            continue
+        extracted = fixed_rel or normalize_caller_relationship(match.group(1))
+        if intake.caller.relationship_to_care_recipient in {None, "family member"}:
+            intake.caller.relationship_to_care_recipient = extracted
             break
 
     for pattern, descriptor in _CARE_RECIPIENT_ROLE_PATTERNS:
@@ -403,15 +434,7 @@ def _extract_caller_name_candidate(content: str) -> str | None:
 def _apply_caller_identity(intake: IntakeRecord, content: str, state: ConversationState) -> None:
     if state not in CALLER_IDENTITY_STATES and state not in NAME_STATES:
         return
-    for pattern, relationship in _CALLER_RELATIONSHIP_PATTERNS:
-        if pattern.search(content) and can_apply_patch_field(
-            "relationship",
-            state=state,
-            intake=intake,
-            new_value=relationship,
-        ):
-            intake.caller.relationship_to_care_recipient = relationship
-            break
+    _apply_relationship_heuristics(intake, content)
     digits = "".join(ch for ch in content if ch.isdigit())
     if (
         state in CALLER_IDENTITY_STATES

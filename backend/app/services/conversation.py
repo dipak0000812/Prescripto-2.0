@@ -385,7 +385,28 @@ def prepare_user_message_turn(
     ):
         fallback = "May I have your name for care-navigation and referral coordination?"
     if entered_confirm_summary or at_confirm_summary:
-        fallback = build_intake_confirmation_message(intake)
+        missing = intake.missing_required_fields()
+        if at_confirm_summary and not entered_confirm_summary and missing:
+            missing_labels = {
+                "caller.name": "your full name",
+                "caller.phone": "your contact phone number",
+                "caller.relationship_to_care_recipient": (
+                    "your relationship to the care recipient "
+                    "(for example, son, daughter, or grandson)"
+                ),
+                "care_recipient.age": "the care recipient's age",
+                "location_preferences.postal_code": "your city or 6-digit PIN code",
+                "care_needs": "what type of care is needed",
+                "timing.urgency": "how soon care is needed",
+                "financial.monthly_budget_max": "your monthly budget",
+                "consent.consent_to_contact": "your consent to follow up",
+            }
+            needed = ", ".join(missing_labels.get(field, field) for field in missing)
+            fallback = (
+                f"Before I can match providers, I still need {needed}. Could you share that?"
+            )
+        else:
+            fallback = build_intake_confirmation_message(intake)
 
     care_recommendation_data = None
     matches_data = None
@@ -426,7 +447,9 @@ def prepare_user_message_turn(
         if kind is not None:
             reply_override = consent_question_for_kind(kind)
 
-    if entered_confirm_summary and reply_override is None:
+    if (
+        entered_confirm_summary or (at_confirm_summary and not crossed_match)
+    ) and reply_override is None:
         reply_override = fallback
 
     return PreparedTurn(
