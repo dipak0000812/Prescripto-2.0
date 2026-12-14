@@ -12,6 +12,7 @@ from starlette.types import Scope
 
 from app.api.accounts import auth_router
 from app.api.accounts import router as accounts_router
+from app.api.admin_complaints import router as admin_complaints_router
 from app.api.admin_dashboard import router as admin_dashboard_router
 from app.api.admin_requests import router as admin_requests_router
 from app.api.demo import router as demo_router
@@ -36,6 +37,7 @@ from app.api.twilio import router as twilio_router
 from app.api.waitlists import router as waitlists_router
 from app.config import get_settings
 from app.db.database import get_session_factory, init_db
+from app.services.complaints import flag_overdue_requests
 from app.services.notifications import deliver_pending_notifications
 from app.services.provider_loader import load_providers_from_seed
 from app.services.session_retention import (
@@ -96,6 +98,26 @@ async def _notification_worker() -> None:
         await asyncio.sleep(15)
 
 
+def _flag_overdue_requests() -> int:
+    runtime_settings = get_settings()
+    with get_session_factory()() as db:
+        return flag_overdue_requests(db, settings=runtime_settings)
+
+
+async def _overdue_request_worker() -> None:
+    while True:
+        try:
+            flagged_count = await asyncio.to_thread(_flag_overdue_requests)
+            if flagged_count:
+                logger.info(
+                    "Flagged overdue care requests",
+                    extra={"flagged_count": flagged_count},
+                )
+        except Exception:
+            logger.exception("Overdue request monitoring failed")
+        await asyncio.sleep(300)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     runtime_settings = get_settings()
@@ -115,6 +137,7 @@ async def lifespan(app: FastAPI):
         db.commit()
     retention_task = None
     notification_task = None
+    overdue_task = None
     if runtime_settings.is_deployed:
         _delete_expired_sessions()
         retention_task = asyncio.create_task(_session_retention_worker())
@@ -123,6 +146,13 @@ async def lifespan(app: FastAPI):
         and runtime_settings.app_env.strip().lower() != "test"
     ):
         notification_task = asyncio.create_task(_notification_worker())
+    if (
+        runtime_settings.app_env.strip().lower() != "test"
+        and not runtime_settings.public_demo_mode
+        and ":memory:" not in runtime_settings.database_url
+        and not app.dependency_overrides
+    ):
+        overdue_task = asyncio.create_task(_overdue_request_worker())
     try:
         yield
     finally:
@@ -134,6 +164,10 @@ async def lifespan(app: FastAPI):
             notification_task.cancel()
             with suppress(asyncio.CancelledError):
                 await notification_task
+        if overdue_task is not None:
+            overdue_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await overdue_task
 
 
 app = FastAPI(title="Zenkai", version="0.1.0", lifespan=lifespan)
@@ -152,6 +186,7 @@ app.include_router(accounts_router)
 app.include_router(auth_router)
 app.include_router(notifications_router)
 app.include_router(admin_dashboard_router)
+app.include_router(admin_complaints_router)
 app.include_router(admin_requests_router)
 app.include_router(family_profiles_router)
 app.include_router(saved_profile_session_router)

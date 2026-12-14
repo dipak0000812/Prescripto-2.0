@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Annotated
 
@@ -140,6 +141,7 @@ def list_admin_requests(
     status: Annotated[str | None, Query()] = None,
     provider_id: Annotated[str | None, Query()] = None,
     q: Annotated[str | None, Query()] = None,
+    overdue: Annotated[bool | None, Query()] = None,
     from_date: Annotated[date | None, Query()] = None,
     to_date: Annotated[date | None, Query()] = None,
     page: Annotated[int | None, Query(ge=1)] = None,
@@ -153,6 +155,10 @@ def list_admin_requests(
     query = db.query(ReferralRecordORM).filter(ReferralRecordORM.status != "awaiting_confirmation")
     if clean_status and clean_status != "all":
         query = query.filter_by(status=clean_status)
+    if overdue is True:
+        query = query.filter(ReferralRecordORM.flagged_overdue_at.is_not(None))
+    elif overdue is False:
+        query = query.filter(ReferralRecordORM.flagged_overdue_at.is_(None))
     clean_provider = (provider_id or "").strip()
     if clean_provider:
         query = query.filter_by(provider_id=clean_provider)
@@ -559,15 +565,17 @@ def reject_admin_request(
     return result
 
 
-@router.post("/{request_id}/reassign", response_model=CareRequestDetail)
-def reassign_admin_request(
+def perform_admin_reassignment(
+    db: Session,
+    *,
     request_id: str,
-    payload: AdminRequestReassignPayload,
-    db: DbSession,
-    settings: SettingsDep,
-    admin: AdminMutatorDep,
+    target_provider_id: str,
+    note: str,
+    admin_subject: str,
+    settings: Settings,
+    after_update: Callable[[ReferralRecordORM, ProviderRecordORM, datetime], None] | None = None,
 ) -> CareRequestDetail:
-    """Reassign a care request to another active verified provider and send it."""
+    """Reassign a request to another active verified provider inside a locked transaction."""
     referral = db.get(ReferralRecordORM, request_id)
     if referral is None or referral.status == "awaiting_confirmation":
         raise HTTPException(status_code=404, detail="Care request not found")
@@ -583,7 +591,7 @@ def reassign_admin_request(
         else {"verified"}
     )
     waitlist_events: list[tuple[str, dict]] = []
-    with provider_booking_lock(db, payload.provider_id) as new_provider:
+    with provider_booking_lock(db, target_provider_id) as new_provider:
         referral = db.get(ReferralRecordORM, request_id)
         if referral is None or referral.status == "awaiting_confirmation":
             raise HTTPException(status_code=404, detail="Care request not found")
@@ -623,7 +631,7 @@ def reassign_admin_request(
         now = datetime.now(UTC)
         prior_status = referral.status
         prior_provider_id = referral.provider_id
-        note_text = payload.note.strip() or f"Reassigned to {new_provider.name}."
+        note_text = note.strip() or f"Reassigned to {new_provider.name}."
         referral.provider_id = new_provider.id
         referral.status = "sent_to_provider"
         referral.seen_by_provider_at = None
@@ -638,7 +646,7 @@ def reassign_admin_request(
             to_status="sent_to_provider",
             actor_type="admin",
             actor_role="admin",
-            actor_id=admin.subject,
+            actor_id=admin_subject,
             notes=note_text,
             metadata={
                 "previous_provider_id": prior_provider_id,
@@ -647,7 +655,7 @@ def reassign_admin_request(
         )
         record_audit_event(
             db,
-            actor_id=admin.subject,
+            actor_id=admin_subject,
             action="reassign_request",
             target_type="referral",
             target_id=referral.id,
@@ -684,6 +692,8 @@ def reassign_admin_request(
                 freed_start_date=referral.care_start_date,
                 freed_end_date=referral.care_end_date,
             )
+        if after_update is not None:
+            after_update(referral, new_provider, now)
 
         result = serialize_care_request(db, referral, settings=settings)
         db.commit()
@@ -720,6 +730,25 @@ def reassign_admin_request(
             user_ids={new_provider_subject},
         )
     return result
+
+
+@router.post("/{request_id}/reassign", response_model=CareRequestDetail)
+def reassign_admin_request(
+    request_id: str,
+    payload: AdminRequestReassignPayload,
+    db: DbSession,
+    settings: SettingsDep,
+    admin: AdminMutatorDep,
+) -> CareRequestDetail:
+    """Reassign a care request to another active verified provider and send it."""
+    return perform_admin_reassignment(
+        db,
+        request_id=request_id,
+        target_provider_id=payload.provider_id,
+        note=payload.note,
+        admin_subject=admin.subject,
+        settings=settings,
+    )
 
 
 def _close_booking_and_notify_waitlist(

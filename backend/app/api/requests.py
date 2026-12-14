@@ -1,5 +1,6 @@
 import re
-from datetime import UTC, date, datetime, timedelta
+from contextlib import suppress
+from datetime import UTC, date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -13,6 +14,7 @@ from app.db.tables import (
     ProviderApplicationRecordORM,
     ProviderRecordORM,
     ReferralRecordORM,
+    RequestComplaintRecordORM,
     RequestEventRecordORM,
     SessionRecord,
     UserRecordORM,
@@ -28,14 +30,26 @@ from app.security.auth0 import (
     get_current_principal,
     require_permission,
 )
+from app.services.audit import record_audit_event
 from app.services.availability import (
     ACTIVE_BOOKING_STATUSES,
     check_provider_availability,
     notify_next_waitlisted_user,
     publish_waitlist_notifications,
 )
+from app.services.complaints import (
+    ComplaintDetail,
+    has_open_complaint,
+    is_request_complaint_eligible,
+    serialize_complaint,
+)
 from app.services.events import event_broker, publish_admin_event
-from app.services.notifications import create_in_app_notification, notify_users_with_roles
+from app.services.notifications import (
+    NotificationDeliveryError,
+    create_in_app_notification,
+    enqueue_notification,
+    notify_users_with_roles,
+)
 from app.services.tracking import (
     generate_unique_request_code,
     generate_unique_tracking_code,
@@ -187,13 +201,22 @@ class CareRequestDetail(BaseModel):
     admin_decided_at: str | None = None
     admin_decision_reason: str | None = None
     seen_by_provider_at: str | None = None
+    flagged_overdue_at: str | None = None
     can_withdraw: bool
     can_complain: bool
     events: list[RequestEventOut]
 
 
-def _ensure_utc(value: datetime) -> datetime:
-    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+class ComplaintCreatePayload(BaseModel):
+    reason: str = Field(min_length=5, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 5:
+            raise ValueError("Provide a complaint explanation of at least 5 characters")
+        return cleaned
 
 
 def serialize_care_request(
@@ -212,11 +235,7 @@ def serialize_care_request(
         .all()
     )
     now = datetime.now(UTC)
-    complaint_threshold = timedelta(hours=settings.complaint_after_hours)
-    can_complain = (
-        referral.status not in (_ACCEPTED_STATUSES | _TERMINAL_STATUSES | {"complaint_raised"})
-        and (now - _ensure_utc(referral.created_at)) >= complaint_threshold
-    )
+    can_complain = is_request_complaint_eligible(db, referral, settings=settings, now=now)
     return CareRequestDetail(
         id=referral.id,
         request_code=referral.request_code,
@@ -244,6 +263,9 @@ def serialize_care_request(
         admin_decision_reason=referral.admin_decision_reason,
         seen_by_provider_at=referral.seen_by_provider_at.isoformat()
         if referral.seen_by_provider_at
+        else None,
+        flagged_overdue_at=referral.flagged_overdue_at.isoformat()
+        if referral.flagged_overdue_at
         else None,
         can_withdraw=referral.status in _WITHDRAWABLE_STATUSES,
         can_complain=can_complain,
@@ -469,6 +491,21 @@ def list_my_care_requests(
     return [serialize_care_request(db, row, settings=settings) for row in rows]
 
 
+@router.get("/complaints/mine", response_model=list[ComplaintDetail])
+def list_my_complaints(
+    db: DbSession,
+    patient: Annotated[AuthPrincipal, Depends(require_permission(READ_OWN_CARE_REQUESTS))],
+) -> list[ComplaintDetail]:
+    """List emergency complaints raised by the authenticated patient."""
+    rows = (
+        db.query(RequestComplaintRecordORM)
+        .filter_by(user_subject=patient.subject)
+        .order_by(RequestComplaintRecordORM.created_at.desc())
+        .all()
+    )
+    return [serialize_complaint(db, row) for row in rows]
+
+
 @router.get("/{request_id}", response_model=CareRequestDetail)
 def read_care_request_detail(
     request_id: str,
@@ -587,4 +624,112 @@ def withdraw_care_request(
             },
             user_ids={provider_app.auth0_subject},
         )
+    return result
+
+
+@router.post(
+    "/{request_id}/complaint",
+    response_model=ComplaintDetail,
+    status_code=status.HTTP_201_CREATED,
+)
+def raise_care_request_complaint(
+    request_id: str,
+    payload: ComplaintCreatePayload,
+    db: DbSession,
+    settings: SettingsDep,
+    patient: Annotated[AuthPrincipal, Depends(require_permission(READ_OWN_CARE_REQUESTS))],
+) -> ComplaintDetail:
+    """Raise an emergency complaint on an unaccepted request after COMPLAINT_AFTER_HOURS."""
+    referral = db.get(ReferralRecordORM, request_id)
+    if referral is None or referral.status == "awaiting_confirmation":
+        raise HTTPException(status_code=404, detail="Care request not found")
+    if referral.family_auth0_subject != patient.subject:
+        raise HTTPException(
+            status_code=403, detail="You can only raise complaints for your own care requests"
+        )
+    if referral.status in (_ACCEPTED_STATUSES | _TERMINAL_STATUSES):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot raise a complaint while status is {referral.status}",
+        )
+    if referral.status == "complaint_raised" or has_open_complaint(db, referral.id):
+        raise HTTPException(
+            status_code=409,
+            detail="An open complaint already exists for this care request",
+        )
+
+    now = datetime.now(UTC)
+    if not is_request_complaint_eligible(db, referral, settings=settings, now=now):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Emergency complaints can only be raised "
+                f"{settings.complaint_after_hours} hours after request submission"
+            ),
+        )
+
+    prior_status = referral.status
+    complaint = RequestComplaintRecordORM(
+        referral_id=referral.id,
+        user_subject=patient.subject,
+        reason=payload.reason,
+        status="open",
+    )
+    db.add(complaint)
+    db.flush()
+
+    referral.status = "complaint_raised"
+    referral.updated_at = now
+    req_ref = referral.request_code or referral.tracking_code or referral.id
+    record_request_event(
+        db,
+        referral_id=referral.id,
+        event="complaint_raised",
+        from_status=prior_status,
+        to_status="complaint_raised",
+        actor_type="patient",
+        actor_role="patient",
+        actor_id=patient.subject,
+        notes=payload.reason,
+        metadata={"complaint_id": complaint.id},
+    )
+    record_audit_event(
+        db,
+        actor_id=patient.subject,
+        action="raise_complaint",
+        target_type="complaint",
+        target_id=complaint.id,
+        notes=payload.reason,
+        metadata={"referral_id": referral.id, "request_code": referral.request_code},
+    )
+    notify_users_with_roles(
+        db,
+        roles={"admin", "staff"},
+        notification_type="complaint_raised",
+        title=f"Emergency complaint on {req_ref}",
+        body=payload.reason[:200],
+        resource_id=complaint.id,
+    )
+    if settings.staff_notification_email:
+        with suppress(NotificationDeliveryError):
+            enqueue_notification(
+                db,
+                settings=settings,
+                recipient=settings.staff_notification_email,
+                subject=f"Emergency complaint raised for {req_ref}",
+                text=f"Patient raised an emergency complaint for {req_ref}:\n\n{payload.reason}",
+            )
+
+    result = serialize_complaint(db, complaint, referral=referral)
+    db.commit()
+    publish_admin_event(
+        "complaint_raised",
+        {
+            "complaint_id": complaint.id,
+            "referral_id": referral.id,
+            "request_code": referral.request_code,
+            "provider_id": referral.provider_id,
+            "status": "open",
+        },
+    )
     return result

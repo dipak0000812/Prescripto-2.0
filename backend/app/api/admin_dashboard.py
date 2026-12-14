@@ -12,6 +12,7 @@ from app.db.tables import (
     ProviderApplicationRecordORM,
     ProviderRecordORM,
     ReferralRecordORM,
+    RequestComplaintRecordORM,
     UserRecordORM,
 )
 from app.security.auth0 import VIEW_ADMIN_DASHBOARD, require_permission
@@ -44,6 +45,8 @@ class AdminDashboardResponse(BaseModel):
     new_referrals_7d: int
     new_referrals_30d: int
     acceptance_rate: float
+    open_complaints: int = 0
+    overdue_requests: int = 0
     signups_by_day: list[DailyCount]
     referrals_by_day: list[DailyCount]
 
@@ -57,6 +60,7 @@ class AdminAnalyticsResponse(BaseModel):
     referrals_created: list[DailyCount]
     referrals_accepted: list[DailyCount]
     referrals_rejected: list[DailyCount]
+    complaints_created: list[DailyCount] = []
 
 
 class AdminUserItem(BaseModel):
@@ -189,6 +193,8 @@ def get_admin_dashboard(
     referral_timestamps = [
         row.created_at for row in referrals if _ensure_utc(row.created_at).date() >= first_day
     ]
+    open_complaints = db.query(RequestComplaintRecordORM).filter_by(status="open").count()
+    overdue_requests = sum(1 for row in referrals if row.flagged_overdue_at is not None)
 
     return AdminDashboardResponse(
         total_users=len(users),
@@ -211,6 +217,8 @@ def get_admin_dashboard(
         new_referrals_7d=new_referrals_7d,
         new_referrals_30d=new_referrals_30d,
         acceptance_rate=round((accepted / answered) * 100, 1) if answered else 0.0,
+        open_complaints=open_complaints,
+        overdue_requests=overdue_requests,
         signups_by_day=_day_counts(signup_timestamps, first_day, days),
         referrals_by_day=_day_counts(referral_timestamps, first_day, days),
     )
@@ -263,6 +271,9 @@ def get_admin_analytics(
         for ref in referrals
         if ref.status in _REJECTED_STATUSES and _in_window(ref.responded_at or ref.updated_at)
     ]
+    complaints_ts = [
+        c.created_at for c in db.query(RequestComplaintRecordORM).all() if _in_window(c.created_at)
+    ]
 
     return AdminAnalyticsResponse(
         days=span,
@@ -273,6 +284,7 @@ def get_admin_analytics(
         referrals_created=_day_counts(referral_created_ts, start_date, span),
         referrals_accepted=_day_counts(referral_accepted_ts, start_date, span),
         referrals_rejected=_day_counts(referral_rejected_ts, start_date, span),
+        complaints_created=_day_counts(complaints_ts, start_date, span),
     )
 
 
