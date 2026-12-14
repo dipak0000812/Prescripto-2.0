@@ -42,15 +42,11 @@ services:
         value: "true"
       - key: DATABASE_URL
         sync: false
-      - key: AUTH0_DOMAIN
-        sync: false
-      - key: AUTH0_AUDIENCE
-        sync: false
-      - key: VITE_AUTH0_DOMAIN
-        sync: false
-      - key: VITE_AUTH0_CLIENT_ID
-        sync: false
-      - key: VITE_AUTH0_AUDIENCE
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "10080"
+      - key: FAMILY_PROFILE_ENCRYPTION_KEY
         sync: false
       - key: SUPPORT_EMAIL
         sync: false
