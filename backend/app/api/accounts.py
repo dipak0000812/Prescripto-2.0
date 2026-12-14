@@ -53,7 +53,7 @@ class SignupRequest(BaseModel):
     email: str = Field(..., max_length=320)
     password: str = Field(..., min_length=8, max_length=128)
     full_name: str = Field(..., min_length=2, max_length=255)
-    role: Literal["patient", "provider_applicant"] = "patient"
+    role: Literal["provider_applicant"] = "provider_applicant"
 
     @field_validator("email")
     @classmethod

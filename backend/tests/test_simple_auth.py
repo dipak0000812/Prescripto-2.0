@@ -48,7 +48,7 @@ def client(monkeypatch: pytest.MonkeyPatch):
     clear_settings_cache()
 
 
-def test_signup_patient_sets_cookie_and_returns_me(client) -> None:
+def test_signup_provider_sets_cookie_and_returns_me(client) -> None:
     test_client, _session_factory = client
     response = test_client.post(
         "/auth/signup",
@@ -56,7 +56,7 @@ def test_signup_patient_sets_cookie_and_returns_me(client) -> None:
             "email": "Asha.Patil@Example.IN",
             "password": "StrongPassword123",
             "full_name": "Asha Patil",
-            "role": "patient",
+            "role": "provider_applicant",
         },
     )
     assert response.status_code == 201
@@ -65,8 +65,8 @@ def test_signup_patient_sets_cookie_and_returns_me(client) -> None:
     assert payload["token_type"] == "bearer"
     assert payload["user"]["email"] == "asha.patil@example.in"
     assert payload["user"]["name"] == "Asha Patil"
-    assert payload["user"]["roles"] == ["patient"]
-    assert "create:care_requests" in payload["user"]["permissions"]
+    assert payload["user"]["roles"] == ["provider_applicant"]
+    assert "submit:provider_application" in payload["user"]["permissions"]
 
     set_cookie = response.headers["set-cookie"].lower()
     assert "zenkai_auth_token=" in set_cookie
@@ -76,18 +76,18 @@ def test_signup_patient_sets_cookie_and_returns_me(client) -> None:
     me_response = test_client.get("/auth/me")
     assert me_response.status_code == 200
     assert me_response.json()["email"] == "asha.patil@example.in"
-    assert me_response.json()["roles"] == ["patient"]
+    assert me_response.json()["roles"] == ["provider_applicant"]
 
 
-def test_signup_rejects_privileged_roles(client) -> None:
+def test_signup_rejects_disallowed_and_privileged_roles(client) -> None:
     test_client, _session_factory = client
-    for role in ("admin", "staff", "provider"):
+    for role in ("patient", "admin", "staff", "provider"):
         response = test_client.post(
             "/auth/signup",
             json={
                 "email": f"{role}@example.in",
                 "password": "StrongPassword123",
-                "full_name": "Privileged Attempt",
+                "full_name": "Disallowed Role Attempt",
                 "role": role,
             },
         )
@@ -97,17 +97,17 @@ def test_signup_rejects_privileged_roles(client) -> None:
 def test_signup_duplicate_email_is_rejected(client) -> None:
     test_client, _session_factory = client
     body = {
-        "email": "family@example.in",
+        "email": "provider.org@example.in",
         "password": "StrongPassword123",
-        "full_name": "Family Member",
-        "role": "patient",
+        "full_name": "Provider Org",
+        "role": "provider_applicant",
     }
     first = test_client.post("/auth/signup", json=body)
     assert first.status_code == 201
 
     duplicate = test_client.post(
         "/auth/signup",
-        json={**body, "email": "FAMILY@example.in"},
+        json={**body, "email": "PROVIDER.ORG@example.in"},
     )
     assert duplicate.status_code == 400
     assert duplicate.json()["detail"] == "An account with this email already exists"
@@ -156,17 +156,29 @@ def test_login_logout_and_invalid_credentials(client) -> None:
 
 
 def test_cookie_and_bearer_auth_enforce_role_permissions(client) -> None:
-    test_client, _session_factory = client
-    signup = test_client.post(
-        "/auth/signup",
-        json={
-            "email": "patient.profile@example.in",
-            "password": "StrongPassword123",
-            "full_name": "Patient User",
-            "role": "patient",
-        },
+    test_client, session_factory = client
+    from app.db.tables import UserRecordORM
+    from app.security.auth import hash_password
+
+    with session_factory() as db:
+        db.add(
+            UserRecordORM(
+                auth0_subject="local|legacy-patient-test",
+                email="patient.profile@example.in",
+                display_name="Patient User",
+                roles_json=["patient"],
+                password_hash=hash_password("StrongPassword123"),
+                is_active=True,
+            )
+        )
+        db.commit()
+
+    login_res = test_client.post(
+        "/auth/login",
+        json={"email": "patient.profile@example.in", "password": "StrongPassword123"},
     )
-    token = signup.json()["access_token"]
+    assert login_res.status_code == 200
+    token = login_res.json()["access_token"]
 
     profile = {
         "display_name": "Patient User",
@@ -192,17 +204,28 @@ def test_cookie_and_bearer_auth_enforce_role_permissions(client) -> None:
 
 
 def test_patient_profile_normalizes_formatted_phone_and_padded_postal_code(client) -> None:
-    test_client, _session_factory = client
-    signup = test_client.post(
-        "/auth/signup",
-        json={
-            "email": "formatted.profile@example.in",
-            "password": "StrongPassword123",
-            "full_name": "Om Patil",
-            "role": "patient",
-        },
+    test_client, session_factory = client
+    from app.db.tables import UserRecordORM
+    from app.security.auth import hash_password
+
+    with session_factory() as db:
+        db.add(
+            UserRecordORM(
+                auth0_subject="local|norm-patient-test",
+                email="formatted.profile@example.in",
+                display_name="Om Patil",
+                roles_json=["patient"],
+                password_hash=hash_password("StrongPassword123"),
+                is_active=True,
+            )
+        )
+        db.commit()
+
+    login_res = test_client.post(
+        "/auth/login",
+        json={"email": "formatted.profile@example.in", "password": "StrongPassword123"},
     )
-    assert signup.status_code == 201
+    assert login_res.status_code == 200
 
     put_res = test_client.put(
         "/account/patient-profile",
@@ -357,25 +380,14 @@ def test_newly_approved_verified_provider_is_recommended_above_mock_demo_provide
     assert matches[0]["provider_id"] == provider_id
 
 
-def test_local_signed_in_patient_referral_to_verified_provider_reaches_inbox(
+def test_local_guest_patient_referral_to_verified_provider_reaches_inbox(
     client,
 ) -> None:
     test_client, session_factory = client
     from app.demo.walkthrough import load_demo_script
 
     provider_id, prov_token = _create_verified_pune_provider(test_client, session_factory)
-
-    patient_signup = test_client.post(
-        "/auth/signup",
-        json={
-            "email": "new.patient@example.in",
-            "password": "StrongPassword123",
-            "full_name": "Kiran Deshmukh",
-            "role": "patient",
-        },
-    )
-    assert patient_signup.status_code == 201
-    patient_token = patient_signup.json()["access_token"]
+    test_client.cookies.clear()
 
     session_id = test_client.post("/sessions").json()["session_id"]
     for message in load_demo_script()["user_messages"]:
@@ -390,12 +402,13 @@ def test_local_signed_in_patient_referral_to_verified_provider_reaches_inbox(
 
     confirmed = test_client.post(
         f"/sessions/{session_id}/confirm-referral",
-        headers={"Authorization": f"Bearer {patient_token}"},
         json={"share_consent": True, "send_directly": True},
     )
     assert confirmed.status_code == 200
     assert confirmed.json()["status"] == "pending_provider_response"
     referral_id = confirmed.json()["reference_id"]
+    tracking_code = confirmed.json()["tracking_code"]
+    assert tracking_code
 
     inbox = test_client.get(
         "/provider/referrals",
@@ -421,9 +434,6 @@ def test_local_signed_in_patient_referral_to_verified_provider_reaches_inbox(
     )
     assert accepted.status_code == 200
 
-    family_reqs = test_client.get(
-        "/family/requests",
-        headers={"Authorization": f"Bearer {patient_token}"},
-    )
-    assert family_reqs.status_code == 200
-    assert family_reqs.json()[0]["status"] == "provider_accepted"
+    tracked = test_client.get(f"/requests/status?code={tracking_code}")
+    assert tracked.status_code == 200
+    assert tracked.json()["status"] == "accepted"

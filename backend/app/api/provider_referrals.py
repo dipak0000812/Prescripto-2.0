@@ -24,10 +24,13 @@ from app.security.auth0 import (
     AuthPrincipal,
     require_permission,
 )
+from app.services.audit import record_audit_event
+from app.services.events import publish_admin_event
 from app.services.notifications import (
     NotificationDeliveryError,
     create_in_app_notification,
     notify_family_of_provider_response,
+    notify_users_with_roles,
 )
 
 router = APIRouter(prefix="/provider/referrals", tags=["provider referrals"])
@@ -39,9 +42,11 @@ logger = logging.getLogger(__name__)
 
 class ProviderReferralItem(BaseModel):
     referral_id: str
+    tracking_code: str | None = None
     status: str
     submitted_at: str
     updated_at: str
+    responded_at: str | None = None
     family: dict
     care_summary: dict
     response: str | None = None
@@ -97,12 +102,15 @@ def _provider_referral_item(
     )
     return ProviderReferralItem(
         referral_id=referral.id,
+        tracking_code=referral.tracking_code,
         status=referral.status,
         submitted_at=referral.created_at.isoformat(),
         updated_at=referral.updated_at.isoformat(),
+        responded_at=referral.responded_at.isoformat() if referral.responded_at else None,
         family={
             "name": intake.caller.name,
             "phone": intake.caller.phone,
+            "email": intake.caller.email,
             "relationship": intake.caller.relationship_to_care_recipient,
         },
         care_summary={
@@ -196,34 +204,46 @@ def respond_to_provider_referral(
             detail="This referral has already received a provider response",
         )
 
+    target_status, note_text = payload.resolved()
+    now = datetime.now(UTC)
     prior_status = referral.status
-    referral.status = payload.status
-    referral.updated_at = datetime.now(UTC)
+    referral.status = target_status
+    referral.responded_at = now
+    referral.updated_at = now
     db.add(
         ReferralEventRecordORM(
             referral_id=referral.id,
             event="provider_responded",
             from_status=prior_status,
-            to_status=payload.status,
+            to_status=target_status,
             actor_type="provider",
             actor_id=provider.subject,
-            notes=payload.response.strip(),
+            notes=note_text,
             metadata_json={},
         )
     )
+    record_audit_event(
+        db,
+        actor_id=provider.subject,
+        action="accept_referral" if target_status == "provider_accepted" else "reject_referral",
+        target_type="referral",
+        target_id=referral.id,
+        notes=note_text,
+        metadata={"provider_id": referral.provider_id, "tracking_code": referral.tracking_code},
+    )
     db.flush()
 
-    # Send notification to family about provider response
+    # Send notification to family and admins about provider response
     try:
         session = db.get(SessionRecord, referral.session_id)
         intake = IntakeRecord.model_validate(
-            session.intake.structured_json if session.intake else {}
+            session.intake.structured_json if session and session.intake else {}
         )
         provider_record = db.get(ProviderRecordORM, referral.provider_id)
         if provider_record is None:
             raise HTTPException(status_code=409, detail="Provider profile is unavailable")
 
-        response_text = "accepted" if payload.status == "provider_accepted" else "declined"
+        response_text = "accepted" if target_status == "provider_accepted" else "declined"
         if referral.family_auth0_subject:
             create_in_app_notification(
                 db,
@@ -233,6 +253,17 @@ def respond_to_provider_referral(
                 body=f"{provider_record.name} {response_text} your care request.",
                 resource_id=referral.id,
             )
+        notify_users_with_roles(
+            db,
+            roles={"admin", "staff"},
+            notification_type="provider_referral_responded",
+            title=f"Provider {response_text} referral",
+            body=(
+                f"{provider_record.name} {response_text} care request "
+                f"{referral.tracking_code or referral.id}."
+            ),
+            resource_id=referral.id,
+        )
         family_email = intake.caller.email
         if not family_email and referral.family_auth0_subject:
             family_user = (
@@ -248,14 +279,25 @@ def respond_to_provider_referral(
                 family_email=family_email,
                 referral_id=referral.id,
                 provider_name=provider_record.name,
-                status=payload.status,
-                response=payload.response.strip(),
+                status=target_status,
+                response=note_text,
             )
     except NotificationDeliveryError as exc:
         # Log but don't fail the request
         logger.warning("Failed to queue family notification", extra={"error": str(exc)})
 
-    return _provider_referral_item(db, referral)
+    result = _provider_referral_item(db, referral)
+    db.commit()
+    publish_admin_event(
+        "referral_responded",
+        {
+            "referral_id": referral.id,
+            "tracking_code": referral.tracking_code,
+            "provider_id": referral.provider_id,
+            "status": target_status,
+        },
+    )
+    return result
 
 
 @router.get("/{referral_id}", response_model=ProviderReferralItem)

@@ -84,8 +84,12 @@ class ProviderApplicationResponse(BaseModel):
     profile: ProviderProfileSubmission
     status: str
     review_notes: str | None
+    rejection_reason: str | None = None
+    reviewed_by: str | None = None
+    reviewed_at: str | None = None
     provider_id: str | None
     created_at: str
+    updated_at: str | None = None
 
 
 class ProviderApplicationReview(BaseModel):

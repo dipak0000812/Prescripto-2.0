@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.models.intake import IntakeRecord
 
@@ -55,8 +55,28 @@ class ReferralActionNoteRequest(BaseModel):
 
 
 class ProviderReferralResponseRequest(BaseModel):
-    status: Literal["provider_accepted", "provider_declined"]
-    response: str = Field(min_length=1, max_length=1000)
+    decision: Literal["accept", "reject"] | None = None
+    note: str | None = Field(default=None, max_length=1000)
+    status: Literal["provider_accepted", "provider_declined"] | None = None
+    response: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def validate_decision_or_status(self) -> "ProviderReferralResponseRequest":
+        if self.decision is None and self.status is None:
+            raise ValueError("Provide either 'decision' ('accept'|'reject') or 'status'")
+        text = (self.note if self.note is not None else self.response or "").strip()
+        if len(text) < 1:
+            raise ValueError("Provide a response note")
+        return self
+
+    def resolved(self) -> tuple[str, str]:
+        target_status = (
+            "provider_accepted"
+            if (self.decision == "accept" or self.status == "provider_accepted")
+            else "provider_declined"
+        )
+        text = (self.note if self.note is not None else self.response or "").strip()
+        return target_status, text
 
 
 class UserProviderRequestRequest(BaseModel):

@@ -635,7 +635,7 @@ def test_evaluation_demo_allows_demo_listing_and_records_mock_referral(
         assert referral.family_auth0_subject is None
 
 
-def test_local_guest_confirmation_remains_simulated_without_auth0(client) -> None:
+def test_local_guest_confirmation_is_real_when_not_in_demo_mode(client) -> None:
     test_client, session_factory = client
     app.dependency_overrides.pop(get_family_request_principal)
     session_id = test_client.post("/sessions").json()["session_id"]
@@ -651,7 +651,9 @@ def test_local_guest_confirmation_remains_simulated_without_auth0(client) -> Non
         json={"share_consent": True},
     )
     assert submitted.status_code == 200
-    assert submitted.json()["status"] == "mock_complete"
+    assert submitted.json()["status"] == "pending_operator_review"
+    assert submitted.json()["tracking_code"]
     with session_factory() as db:
         referral = db.query(ReferralRecordORM).filter_by(session_id=session_id).one()
         assert referral.family_auth0_subject is None
+        assert referral.tracking_code == submitted.json()["tracking_code"]

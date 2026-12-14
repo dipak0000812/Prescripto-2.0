@@ -2,9 +2,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.api.pagination import paginated_payload
 from app.api.provider_schemas import (
     ProviderApplicationReject,
     ProviderApplicationResponse,
@@ -24,6 +26,8 @@ from app.db.tables import (
 )
 from app.models.provider import ProviderRecord, ProviderReferral
 from app.security.auth0 import AuthPrincipal, require_permission
+from app.services.audit import record_audit_event
+from app.services.events import event_broker, publish_admin_event
 from app.services.notifications import (
     NotificationDeliveryError,
     notify_new_provider_application,
@@ -36,6 +40,7 @@ ApplicantDep = Annotated[AuthPrincipal, Depends(require_permission("submit:provi
 ProviderManagerDep = Annotated[AuthPrincipal, Depends(require_permission("manage:providers"))]
 
 router = APIRouter(prefix="/provider-applications", tags=["provider applications"])
+providers_router = APIRouter(prefix="/providers", tags=["providers"])
 admin_router = APIRouter(
     prefix="/admin",
     tags=["provider administration"],
@@ -58,8 +63,12 @@ def _application_response(
         profile=ProviderProfileSubmission.model_validate(application.profile_json),
         status=application.status,
         review_notes=application.review_notes,
+        rejection_reason=application.review_notes if application.status == "rejected" else None,
+        reviewed_by=application.reviewed_by,
+        reviewed_at=application.reviewed_at.isoformat() if application.reviewed_at else None,
         provider_id=application.provider_id,
         created_at=application.created_at.isoformat(),
+        updated_at=application.updated_at.isoformat() if application.updated_at else None,
     )
 
 
@@ -94,6 +103,7 @@ def _to_verified_provider(
 
 
 @router.post("", response_model=ProviderApplicationResponse, status_code=201)
+@providers_router.post("", response_model=ProviderApplicationResponse, status_code=201)
 def submit_provider_application(
     payload: ProviderApplicationSubmission,
     db: DbSession,
@@ -125,6 +135,14 @@ def submit_provider_application(
     )
     db.add(application)
     db.flush()
+    record_audit_event(
+        db,
+        actor_id=applicant.subject,
+        action="submit_application",
+        target_type="provider_application",
+        target_id=application.id,
+        notes=application.organization_name,
+    )
     try:
         notify_new_provider_application(
             db,
@@ -138,10 +156,20 @@ def submit_provider_application(
             status_code=503,
             detail="Provider application notifications are not configured",
         ) from exc
+    db.commit()
+    publish_admin_event(
+        "application_submitted",
+        {
+            "application_id": application.id,
+            "organization_name": application.organization_name,
+            "status": application.status,
+        },
+    )
     return _application_response(application)
 
 
 @router.get("/mine", response_model=list[ProviderApplicationResponse])
+@providers_router.get("/mine", response_model=list[ProviderApplicationResponse])
 def list_my_provider_applications(
     db: DbSession,
     applicant: ApplicantDep,
@@ -155,23 +183,52 @@ def list_my_provider_applications(
     return [_application_response(application) for application in applications]
 
 
-@admin_router.get(
-    "/provider-applications",
-    response_model=list[ProviderApplicationResponse],
-)
+@admin_router.get("/provider-applications")
 def list_provider_applications(
     db: DbSession,
-    status: str = Query(default="pending_review"),
-) -> list[ProviderApplicationResponse]:
-    if status not in {"pending_review", "approved", "rejected"}:
-        raise HTTPException(status_code=422, detail="Invalid application status")
-    applications = (
-        db.query(ProviderApplicationRecordORM)
-        .filter_by(status=status)
-        .order_by(ProviderApplicationRecordORM.created_at.asc())
-        .all()
-    )
-    return [_application_response(application) for application in applications]
+    response: Response,
+    status: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+):
+    query = db.query(ProviderApplicationRecordORM)
+    clean_status = (status or "").strip()
+    if clean_status and clean_status != "all":
+        if clean_status not in {"pending_review", "approved", "rejected"}:
+            raise HTTPException(status_code=422, detail="Invalid application status")
+        query = query.filter_by(status=clean_status)
+    clean_q = (q or "").strip()
+    if clean_q:
+        pattern = f"%{clean_q}%"
+        query = query.filter(
+            or_(
+                ProviderApplicationRecordORM.organization_name.ilike(pattern),
+                ProviderApplicationRecordORM.contact_name.ilike(pattern),
+                ProviderApplicationRecordORM.contact_email.ilike(pattern),
+                ProviderApplicationRecordORM.license_number.ilike(pattern),
+            )
+        )
+    applications = query.order_by(ProviderApplicationRecordORM.created_at.desc()).all()
+    items = [_application_response(application) for application in applications]
+    response.headers["X-Total-Count"] = str(len(items))
+    if page is not None:
+        return paginated_payload(items, page=page, page_size=page_size)
+    return items
+
+
+@admin_router.get(
+    "/provider-applications/{application_id}",
+    response_model=ProviderApplicationResponse,
+)
+def get_provider_application(
+    application_id: str,
+    db: DbSession,
+) -> ProviderApplicationResponse:
+    application = db.get(ProviderApplicationRecordORM, application_id)
+    if application is None:
+        raise HTTPException(status_code=404, detail="Provider application not found")
+    return _application_response(application)
 
 
 @admin_router.post(
@@ -211,6 +268,8 @@ def approve_provider_application(
         payload_json=provider.model_dump(mode="json"),
         verification_status="demo" if is_demo else "verified",
         is_active=True,
+        user_id=application.auth0_subject,
+        application_id=application.id,
         contact_json={
             "name": application.contact_name,
             "email": application.contact_email,
@@ -221,6 +280,7 @@ def approve_provider_application(
         },
         verified_at=None if is_demo else now,
         verified_by=None if is_demo else reviewer.subject,
+        created_at=now,
     )
     db.add(provider_row)
     db.add(
@@ -243,6 +303,15 @@ def approve_provider_application(
             roles.append("provider")
             applicant_user.roles_json = roles
             applicant_user.updated_at = now
+    record_audit_event(
+        db,
+        actor_id=reviewer.subject,
+        action="approve_application",
+        target_type="provider_application",
+        target_id=application.id,
+        notes=payload.verification_notes.strip(),
+        metadata={"provider_id": provider.id, "is_demo": is_demo},
+    )
     db.flush()
     try:
         notify_provider_application_decision(
@@ -258,6 +327,18 @@ def approve_provider_application(
             status_code=503,
             detail="Provider application notifications are not configured",
         ) from exc
+    db.commit()
+    event_broker.publish_sync(
+        event_type="application_decided",
+        data={
+            "application_id": application.id,
+            "provider_id": provider.id,
+            "organization_name": application.organization_name,
+            "status": "approved",
+        },
+        roles={"admin", "staff"},
+        user_ids={application.auth0_subject},
+    )
     return _application_response(application)
 
 
@@ -278,10 +359,19 @@ def reject_provider_application(
     if application.status != "pending_review":
         raise HTTPException(status_code=409, detail="Application is no longer pending review")
 
+    reason = payload.reason.strip()
     application.status = "rejected"
-    application.review_notes = payload.reason.strip()
+    application.review_notes = reason
     application.reviewed_by = reviewer.subject
     application.reviewed_at = datetime.now(UTC)
+    record_audit_event(
+        db,
+        actor_id=reviewer.subject,
+        action="reject_application",
+        target_type="provider_application",
+        target_id=application.id,
+        notes=reason,
+    )
     db.flush()
     try:
         notify_provider_application_decision(
@@ -291,12 +381,25 @@ def reject_provider_application(
             applicant_email=application.contact_email,
             organization_name=application.organization_name,
             approved=False,
+            reason=reason,
         )
     except NotificationDeliveryError as exc:
         raise HTTPException(
             status_code=503,
             detail="Provider application notifications are not configured",
         ) from exc
+    db.commit()
+    event_broker.publish_sync(
+        event_type="application_decided",
+        data={
+            "application_id": application.id,
+            "organization_name": application.organization_name,
+            "status": "rejected",
+            "rejection_reason": reason,
+        },
+        roles={"admin", "staff"},
+        user_ids={application.auth0_subject},
+    )
     return _application_response(application)
 
 

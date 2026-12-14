@@ -50,6 +50,7 @@ from app.services.conversation import (
     stream_user_message_tokens,
 )
 from app.services.demo_limits import enforce_demo_session_message_cap
+from app.services.events import event_broker, publish_admin_event
 from app.services.notifications import (
     NotificationDeliveryError,
     create_in_app_notification,
@@ -144,6 +145,7 @@ def read_session(
         referral=(
             {
                 "reference_id": referral.id,
+                "tracking_code": referral.tracking_code,
                 "provider_id": referral.provider_id,
                 "status": referral.status,
             }
@@ -361,14 +363,8 @@ def submit_referral(
     real_direct_referral = (
         payload.send_directly
         and not settings.public_demo_mode
-        and (
-            is_production
-            or (
-                family_principal is not None
-                and selected_provider is not None
-                and selected_provider.verification_status == "verified"
-            )
-        )
+        and selected_provider is not None
+        and (is_production or selected_provider.verification_status == "verified")
     )
     if real_direct_referral:
         if selected_referral is None:
@@ -449,4 +445,35 @@ def submit_referral(
                     status_code=503,
                     detail="Referral notification could not be queued",
                 ) from exc
+        db.commit()
+        event_broker.publish_sync(
+            event_type="new_referral",
+            data={
+                "referral_id": referral.id,
+                "tracking_code": referral.tracking_code,
+                "provider_id": referral.provider_id,
+                "status": referral.status,
+            },
+            user_ids={provider_application.auth0_subject},
+        )
+        publish_admin_event(
+            "referral_created",
+            {
+                "referral_id": referral.id,
+                "tracking_code": referral.tracking_code,
+                "provider_id": referral.provider_id,
+                "status": referral.status,
+            },
+        )
+    if result["status"] == "pending_operator_review":
+        db.commit()
+        publish_admin_event(
+            "referral_created",
+            {
+                "referral_id": result["reference_id"],
+                "tracking_code": result.get("tracking_code"),
+                "provider_id": result["provider_id"],
+                "status": result["status"],
+            },
+        )
     return result

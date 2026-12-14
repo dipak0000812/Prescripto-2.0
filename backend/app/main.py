@@ -7,12 +7,15 @@ from pathlib import Path
 from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import Scope
 
 from app.api.accounts import auth_router
 from app.api.accounts import router as accounts_router
 from app.api.admin_dashboard import router as admin_dashboard_router
 from app.api.demo import router as demo_router
 from app.api.dev_tools import router as dev_tools_router
+from app.api.events import router as events_router
 from app.api.family_profiles import router as family_profiles_router
 from app.api.family_profiles import session_router as saved_profile_session_router
 from app.api.family_requests import router as family_requests_router
@@ -20,8 +23,10 @@ from app.api.notifications import router as notifications_router
 from app.api.operator import router as operator_router
 from app.api.provider_referrals import router as provider_referrals_router
 from app.api.providers import admin_router as provider_admin_router
+from app.api.providers import providers_router
 from app.api.providers import router as provider_applications_router
 from app.api.referrals import router as referral_admin_router
+from app.api.requests_status import router as requests_status_router
 from app.api.sessions import router as sessions_router
 from app.api.staff_access import router as staff_access_router
 from app.api.twilio import router as twilio_router
@@ -149,8 +154,11 @@ app.include_router(demo_router)
 app.include_router(operator_router)
 app.include_router(provider_referrals_router)
 app.include_router(provider_applications_router)
+app.include_router(providers_router)
 app.include_router(provider_admin_router)
 app.include_router(referral_admin_router)
+app.include_router(requests_status_router)
+app.include_router(events_router)
 app.include_router(staff_access_router)
 app.include_router(twilio_router)
 app.include_router(dev_tools_router)
@@ -181,6 +189,35 @@ def runtime_config() -> Response:
     )
 
 
+_SPA_FALLBACK_ROUTES = frozenset({"privacy", "terms", "contact"})
+
+
+def _apply_no_store_headers(response: Response) -> Response:
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    response.headers["Pragma"] = "no-cache"
+    return response
+
+
+class SPAStaticFiles(StaticFiles):
+    """Serve built SPA assets with non-cached HTML entrypoints and SPA route fallback."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        normalized = path.replace("\\", "/").strip("/")
+        try:
+            response = await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code != 404 or normalized not in _SPA_FALLBACK_ROUTES:
+                raise
+            response = await super().get_response("index.html", scope)
+            return _apply_no_store_headers(response)
+
+        if normalized in {"", ".", "index.html"}:
+            return _apply_no_store_headers(response)
+        if normalized.startswith("assets/"):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
 frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if frontend_dist.is_dir():
-    app.mount("/", StaticFiles(directory=frontend_dist, html=True), name="frontend")
+    app.mount("/", SPAStaticFiles(directory=frontend_dist, html=True), name="frontend")

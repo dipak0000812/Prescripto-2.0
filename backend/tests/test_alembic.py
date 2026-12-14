@@ -36,6 +36,9 @@ def test_all_alembic_migrations_upgrade_clean_sqlite_database(tmp_path, monkeypa
                 row[1] for row in connection.execute("PRAGMA table_info(referrals)")
             }
             user_columns = {row[1] for row in connection.execute("PRAGMA table_info(users)")}
+            provider_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(providers)")
+            }
 
         assert {
             "provider_applications",
@@ -50,9 +53,11 @@ def test_all_alembic_migrations_upgrade_clean_sqlite_database(tmp_path, monkeypa
             "users",
             "patient_profiles",
             "in_app_notifications",
+            "audit_log",
         } <= tables
-        assert "family_auth0_subject" in referral_columns
+        assert {"family_auth0_subject", "tracking_code", "responded_at"} <= referral_columns
         assert {"password_hash", "is_active"} <= user_columns
-        assert revision == "f9a2c4d8e1b0"
+        assert {"user_id", "application_id", "created_at"} <= provider_columns
+        assert revision == "a1b2c3d4e5f6"
     finally:
         clear_settings_cache()

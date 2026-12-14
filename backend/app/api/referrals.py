@@ -1,10 +1,11 @@
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.api.pagination import paginated_payload
 from app.api.schemas import (
     ReferralActionNoteRequest,
     ReferralProviderAssignmentRequest,
@@ -46,10 +47,12 @@ ALLOWED_TRANSITIONS = {
 
 class ReferralQueueItem(BaseModel):
     referral_id: str
+    tracking_code: str | None = None
     session_id: str
     status: str
     submitted_at: str
     updated_at: str
+    responded_at: str | None = None
     contact_verified: bool
     provider: dict
     family: dict
@@ -111,10 +114,12 @@ def _queue_item(db: Session, referral: ReferralRecordORM) -> ReferralQueueItem:
     provider_contact = provider_row.contact_json or {}
     return ReferralQueueItem(
         referral_id=referral.id,
+        tracking_code=referral.tracking_code,
         session_id=session.id,
         status=referral.status,
         submitted_at=referral.created_at.isoformat(),
         updated_at=referral.updated_at.isoformat(),
+        responded_at=referral.responded_at.isoformat() if referral.responded_at else None,
         contact_verified=referral.contact_verified_at is not None,
         provider={
             "id": provider_row.id,
@@ -170,12 +175,16 @@ def list_assignable_providers(db: DbSession) -> list[ReferralProviderOption]:
     return options
 
 
-@router.get("", response_model=list[ReferralQueueItem])
+@router.get("")
 def list_referrals(
     db: DbSession,
-    status: str = Query(default="pending_operator_review"),
-) -> list[ReferralQueueItem]:
-    if status not in {
+    response: Response,
+    status: str | None = Query(default=None),
+    provider_id: str | None = Query(default=None),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+):
+    allowed_statuses = {
         "all",
         "pending_operator_review",
         "contacted_provider",
@@ -183,19 +192,28 @@ def list_referrals(
         "submitted_to_provider",
         "pending_provider_response",
         "provider_accepted",
+        "accepted",
         "provider_declined",
+        "rejected",
         "completed",
         "cancelled",
-    }:
+        "withdrawn",
+    }
+    clean_status = (status or "").strip()
+    if clean_status and clean_status not in allowed_statuses:
         raise HTTPException(status_code=422, detail="Invalid referral status")
 
     query = db.query(ReferralRecordORM).filter(
-            ReferralRecordORM.contact_verified_at.is_not(None),
-            ReferralRecordORM.share_consent_at.is_not(None),
-        )
-    if status != "all":
-        query = query.filter_by(status=status)
-    referrals = query.order_by(ReferralRecordORM.created_at.asc()).all()
+        ReferralRecordORM.contact_verified_at.is_not(None),
+        ReferralRecordORM.share_consent_at.is_not(None),
+    )
+    if clean_status and clean_status != "all":
+        query = query.filter_by(status=clean_status)
+    clean_provider = (provider_id or "").strip()
+    if clean_provider:
+        query = query.filter_by(provider_id=clean_provider)
+
+    referrals = query.order_by(ReferralRecordORM.created_at.desc()).all()
     results: list[ReferralQueueItem] = []
     for referral in referrals:
         try:
@@ -204,6 +222,9 @@ def list_referrals(
             if exc.status_code != 409:
                 raise
             continue
+    response.headers["X-Total-Count"] = str(len(results))
+    if page is not None:
+        return paginated_payload(results, page=page, page_size=page_size)
     return results
 
 

@@ -83,11 +83,13 @@ def get_family_request_principal(
     has_auth = credentials is not None or (
         request is not None and bool(request.cookies.get(AUTH_COOKIE_NAME))
     )
-    if not settings.is_real_deployment and not has_auth:
+    if not has_auth:
         return None
     principal = get_current_principal(credentials, settings, request=request, db=db)
     if CREATE_CARE_REQUESTS not in principal.permissions:
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+        if credentials is not None:
+            raise HTTPException(status_code=403, detail="Insufficient permissions")
+        return None
     return principal
 
 

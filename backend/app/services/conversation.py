@@ -53,6 +53,7 @@ from app.services.response_generation import (
     stream_assistant_reply,
     stream_text_chunks,
 )
+from app.services.tracking import generate_unique_tracking_code
 
 
 @dataclass
@@ -567,8 +568,13 @@ def select_provider(
     intake = IntakeRecord.model_validate(session.intake.structured_json if session.intake else {})
     referral = db.query(ReferralRecordORM).filter_by(session_id=session_id).one_or_none()
     if referral is None:
-        referral = ReferralRecordORM(session_id=session_id)
+        referral = ReferralRecordORM(
+            session_id=session_id,
+            tracking_code=generate_unique_tracking_code(db),
+        )
         db.add(referral)
+    elif not referral.tracking_code:
+        referral.tracking_code = generate_unique_tracking_code(db)
     referral.provider_id = provider_id
     referral.status = "awaiting_confirmation"
     referral.validation_snapshot = intake.model_dump(mode="json")
@@ -601,14 +607,14 @@ def confirm_referral(
         raise ValueError("Consent to store information is required")
     if not share_consent:
         raise ValueError("Consent to share information with this provider is required")
-    if is_production and not family_subject:
-        raise ValueError("Sign in before submitting a care request")
     if is_production and not contact_verified:
         raise ValueError("Verify the contact phone before submitting a referral")
 
     referral = db.query(ReferralRecordORM).filter_by(session_id=session_id).one_or_none()
     if referral is None:
         raise ValueError("No provider selected")
+    if not referral.tracking_code:
+        referral.tracking_code = generate_unique_tracking_code(db)
     provider = db.get(ProviderRecordORM, referral.provider_id)
     if (
         provider is None
@@ -627,7 +633,7 @@ def confirm_referral(
     referral.validation_snapshot = intake.model_dump(mode="json")
     referral.share_consent_at = now
     real_referral_allowed = not is_demo and (
-        is_production or (provider.verification_status == "verified" and bool(family_subject))
+        is_production or provider.verification_status == "verified"
     )
     if contact_verified:
         referral.contact_verified_at = session.phone_verified_at or now
@@ -698,6 +704,7 @@ def confirm_referral(
     return {
         "session_id": session_id,
         "reference_id": referral.id,
+        "tracking_code": referral.tracking_code,
         "provider_id": referral.provider_id,
         "status": referral.status,
     }

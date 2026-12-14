@@ -249,14 +249,16 @@ def notify_provider_application_decision(
     applicant_email: str,
     organization_name: str,
     approved: bool,
+    reason: str | None = None,
 ) -> None:
     decision = "approved" if approved else "not approved"
+    reason_suffix = f" Reason: {reason}" if reason and not approved else ""
     create_in_app_notification(
         db,
         recipient_subject=applicant_subject,
         notification_type="provider_application_decision",
         title=f"Provider application {decision}",
-        body=f"The review decision for {organization_name} is: {decision}.",
+        body=f"The review decision for {organization_name} is: {decision}.{reason_suffix}",
     )
     enqueue_notification(
         db,
