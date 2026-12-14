@@ -23,8 +23,8 @@ router = APIRouter(
 )
 DbSession = Annotated[Session, Depends(get_db_session)]
 
-_ACCEPTED_STATUSES = frozenset({"provider_accepted", "accepted"})
-_REJECTED_STATUSES = frozenset({"provider_declined", "rejected"})
+_ACCEPTED_STATUSES = frozenset({"provider_accepted", "accepted", "accepted_by_provider"})
+_REJECTED_STATUSES = frozenset({"provider_declined", "rejected", "rejected_by_provider"})
 
 
 class DailyCount(BaseModel):

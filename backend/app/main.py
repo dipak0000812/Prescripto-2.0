@@ -13,6 +13,7 @@ from starlette.types import Scope
 from app.api.accounts import auth_router
 from app.api.accounts import router as accounts_router
 from app.api.admin_dashboard import router as admin_dashboard_router
+from app.api.admin_requests import router as admin_requests_router
 from app.api.demo import router as demo_router
 from app.api.dev_tools import router as dev_tools_router
 from app.api.events import router as events_router
@@ -149,6 +150,7 @@ app.include_router(accounts_router)
 app.include_router(auth_router)
 app.include_router(notifications_router)
 app.include_router(admin_dashboard_router)
+app.include_router(admin_requests_router)
 app.include_router(family_profiles_router)
 app.include_router(saved_profile_session_router)
 app.include_router(demo_router)

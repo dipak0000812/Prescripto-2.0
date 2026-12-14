@@ -86,3 +86,12 @@ def check_provider_availability(
         availability_status="available",
         booked_until=None,
     )
+
+
+def lock_provider_for_booking(db: Session, provider_id: str) -> ProviderRecordORM | None:
+    """Lock the provider row inside the active transaction when the dialect supports FOR UPDATE."""
+    query = db.query(ProviderRecordORM).filter_by(id=provider_id)
+    dialect_name = db.get_bind().dialect.name
+    if dialect_name != "sqlite":
+        query = query.with_for_update()
+    return query.one_or_none()
