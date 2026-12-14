@@ -20,7 +20,9 @@ def _build_session_factory():
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run the Zenkai Pune post-stroke demo walkthrough.")
+    parser = argparse.ArgumentParser(
+        description="Run the Zenkai Pune post-stroke demo walkthrough."
+    )
     parser.add_argument(
         "--script",
         type=Path,

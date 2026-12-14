@@ -99,8 +99,7 @@ def evaluate_weight_sensitivity(
         relative_change=relative_change,
     )
     ranked = {
-        name: _ranked_matches(intake, providers, weights)
-        for name, weights in scenarios.items()
+        name: _ranked_matches(intake, providers, weights) for name, weights in scenarios.items()
     }
     baseline = ranked["baseline"]
     baseline_ids = [match["provider_id"] for match in baseline]
@@ -130,9 +129,7 @@ def evaluate_weight_sensitivity(
                     }
                     for match in matches[:top_k]
                 ],
-                "mean_absolute_rank_shift": round(sum(shifts) / len(shifts), 3)
-                if shifts
-                else 0.0,
+                "mean_absolute_rank_shift": round(sum(shifts) / len(shifts), 3) if shifts else 0.0,
                 "max_absolute_rank_shift": max(shifts, default=0),
             }
         )

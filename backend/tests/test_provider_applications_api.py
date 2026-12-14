@@ -1,3 +1,5 @@
+import secrets
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -241,3 +243,187 @@ def test_evaluation_approval_does_not_mark_application_as_verified(
     application_payload["profile"]["address"]["postal_code"] = "12345"
     response = client.post("/provider-applications", json=application_payload)
     assert response.status_code == 422
+
+
+def test_approve_allows_blank_optional_note_and_reject_requires_non_whitespace(
+    client: TestClient,
+    application_payload: dict,
+) -> None:
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="provider-optional-note",
+        permissions=frozenset({"submit:provider_application"}),
+    )
+    submitted = client.post("/provider-applications", json=application_payload)
+    assert submitted.status_code == 201
+    application_id = submitted.json()["id"]
+
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="independent-admin-1",
+        permissions=frozenset({"manage:providers"}),
+    )
+    blank_reject = client.post(
+        f"/admin/provider-applications/{application_id}/reject",
+        json={"reason": "   "},
+    )
+    assert blank_reject.status_code == 422
+
+    approved = client.post(
+        f"/admin/provider-applications/{application_id}/approve",
+        json={"verification_notes": ""},
+    )
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "approved"
+    assert approved.json()["review_notes"]
+
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="provider-short-reject",
+        permissions=frozenset({"submit:provider_application"}),
+    )
+    submitted_two = client.post("/provider-applications", json=application_payload)
+    assert submitted_two.status_code == 201
+
+    app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        subject="independent-admin-1",
+        permissions=frozenset({"manage:providers"}),
+    )
+    rejected = client.post(
+        f"/admin/provider-applications/{submitted_two.json()['id']}/reject",
+        json={"reason": "Invalid ID"},
+    )
+    assert rejected.status_code == 200
+    assert rejected.json()["rejection_reason"] == "Invalid ID"
+
+
+def test_approve_publishes_immediate_status_fields_and_notifications_stream_accepts_cookie(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api import providers as providers_api
+    from app.db.tables import UserRecordORM
+    from app.security.auth import hash_password
+
+    monkeypatch.setenv("DATABASE_URL", "sqlite+pysqlite:///:memory:")
+    monkeypatch.setenv("ENABLE_OLLAMA", "false")
+    monkeypatch.setenv("JWT_SECRET", secrets.token_urlsafe(32))
+    clear_settings_cache()
+
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    session_factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
+    def override_get_db():
+        session = session_factory()
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    published: list[dict] = []
+
+    def capture_publish(**kwargs):
+        published.append(kwargs)
+        return 0
+
+    monkeypatch.setattr(providers_api.event_broker, "publish_sync", capture_publish)
+    app.dependency_overrides[get_db_session] = override_get_db
+    try:
+        with session_factory() as db:
+            db.add_all(
+                [
+                    UserRecordORM(
+                        auth0_subject="local|notif-prov",
+                        email="notifprov@zenkai.care",
+                        display_name="Notif Prov",
+                        roles_json=["provider_applicant"],
+                        password_hash=hash_password("StrongPassword123"),
+                        is_active=True,
+                    ),
+                    UserRecordORM(
+                        auth0_subject="local|notif-admin",
+                        email="notifadmin@zenkai.care",
+                        display_name="Notif Admin",
+                        roles_json=["admin"],
+                        password_hash=hash_password("StrongPassword123"),
+                        is_active=True,
+                    ),
+                ]
+            )
+            db.commit()
+
+        with TestClient(app) as c:
+            prov_login = c.post(
+                "/auth/login",
+                json={"email": "notifprov@zenkai.care", "password": "StrongPassword123"},
+            )
+            assert prov_login.status_code == 200
+            prov_token = prov_login.json()["access_token"]
+
+            app_res = c.post(
+                "/providers",
+                headers={"Authorization": f"Bearer {prov_token}"},
+                json={
+                    "organization_name": "Fast Sync Care",
+                    "contact_name": "Asha Care",
+                    "contact_email": "asha@fastsync.in",
+                    "contact_phone": "+919822112233",
+                    "license_number": "MH-FAST-101",
+                    "license_authority": "MNC",
+                    "profile": {
+                        "provider_type": "home_care",
+                        "address": {
+                            "street": "Main Rd",
+                            "city": "Pune",
+                            "state": "Maharashtra",
+                            "postal_code": "411004",
+                        },
+                        "service_area_km": 20,
+                        "care_levels": ["post_stroke"],
+                        "supports": {"mobility": True},
+                        "pricing": {"monthly_min": 18000, "monthly_max": 35000},
+                        "payment_options": ["monthly"],
+                        "languages": ["English", "Hindi"],
+                        "amenities": [],
+                        "availability": {"status": "accepting_referrals"},
+                    },
+                },
+            )
+            assert app_res.status_code == 201
+            app_id = app_res.json()["id"]
+
+            admin_login = c.post(
+                "/auth/login",
+                json={"email": "notifadmin@zenkai.care", "password": "StrongPassword123"},
+            )
+            assert admin_login.status_code == 200
+            admin_token = admin_login.json()["access_token"]
+
+            approved = c.post(
+                f"/admin/provider-applications/{app_id}/approve",
+                headers={"Authorization": f"Bearer {admin_token}"},
+                json={},
+            )
+            assert approved.status_code == 200
+            decided_events = [e for e in published if e["event_type"] == "application_decided"]
+            assert len(decided_events) == 1
+            assert decided_events[0]["data"]["reviewed_at"]
+            assert decided_events[0]["data"]["status"] == "approved"
+
+            # Cookie-only session (no Bearer header) must authenticate /notifications/stream
+            with TestClient(app) as cookie_client:
+                cookie_client.cookies.set("zenkai_auth_token", prov_token)
+                with cookie_client.stream(
+                    "GET", "/notifications/stream?max_events=1"
+                ) as stream_res:
+                    assert stream_res.status_code == 200
+                    body = stream_res.read().decode("utf-8")
+                    assert "Fast Sync Care" in body
+    finally:
+        app.dependency_overrides.clear()
+        clear_settings_cache()

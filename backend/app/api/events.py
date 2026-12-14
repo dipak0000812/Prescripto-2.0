@@ -27,9 +27,7 @@ async def stream_events(
     max_events: int | None = Query(default=None, ge=1, le=100),
 ) -> StreamingResponse:
     """Authenticated SSE stream delivering role- and user-scoped live events."""
-    principal: AuthPrincipal = get_current_principal(
-        credentials, settings, request=request, db=db
-    )
+    principal: AuthPrincipal = get_current_principal(credentials, settings, request=request, db=db)
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[dict] = asyncio.Queue()
     subscriber = event_broker.subscribe(

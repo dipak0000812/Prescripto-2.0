@@ -22,6 +22,8 @@ from app.db.tables import (
 from app.models.intake import IntakeRecord
 from app.models.provider import ProviderRecord
 from app.security.auth0 import AuthPrincipal, require_permission
+from app.services.events import event_broker
+from app.services.notifications import create_in_app_notification
 
 DbSession = Annotated[Session, Depends(get_db_session)]
 StaffDep = Annotated[
@@ -322,8 +324,35 @@ def send_referral_to_provider(
             metadata_json={"provider_id": referral.provider_id},
         )
     )
+    provider_application = (
+        db.query(ProviderApplicationRecordORM)
+        .filter_by(provider_id=referral.provider_id, status="approved")
+        .first()
+    )
+    if provider_application is not None:
+        create_in_app_notification(
+            db,
+            recipient_subject=provider_application.auth0_subject,
+            notification_type="new_provider_referral",
+            title="New patient care request",
+            body="Zenkai staff assigned a consented care request to your organization.",
+            resource_id=referral.id,
+        )
     db.flush()
-    return _queue_item(db, referral)
+    item = _queue_item(db, referral)
+    db.commit()
+    if provider_application is not None:
+        event_broker.publish_sync(
+            event_type="new_referral",
+            data={
+                "referral_id": referral.id,
+                "tracking_code": referral.tracking_code,
+                "provider_id": referral.provider_id,
+                "status": referral.status,
+            },
+            user_ids={provider_application.auth0_subject},
+        )
+    return item
 
 
 @router.post("/{referral_id}/status", response_model=ReferralQueueItem)

@@ -176,7 +176,7 @@ def deliver_pending_notifications(
                 notification.next_attempt_at = None
             else:
                 notification.status = "pending"
-                delay_seconds = min(3600, 30 * (2 ** notification.attempts))
+                delay_seconds = min(3600, 30 * (2**notification.attempts))
                 notification.next_attempt_at = current_time + timedelta(seconds=delay_seconds)
             db.commit()
             logger.warning(

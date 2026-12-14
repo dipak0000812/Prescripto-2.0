@@ -69,9 +69,7 @@ def test_run_demo_walkthrough_reaches_provider_matches(db_session) -> None:
     assert result.care_recommendation is not None
     assert result.care_recommendation["primary"] == "home_care"
     assert any(match["postal_code"] == "411038" for match in result.matches)
-    assert any(
-        match["monthly_min"] <= 35000 <= match["monthly_max"] for match in result.matches
-    )
+    assert any(match["monthly_min"] <= 35000 <= match["monthly_max"] for match in result.matches)
 
 
 def test_demo_script_file_matches_repo_seed() -> None:

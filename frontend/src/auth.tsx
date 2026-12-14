@@ -286,7 +286,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshSession = useCallback(async () => {
     const startEpoch = authEpochRef.current;
     try {
-      const restored = await fetchAuthMe();
+      const restored = await fetchAuthMe(tokenRef.current);
       if (authEpochRef.current !== startEpoch) {
         return;
       }
@@ -309,7 +309,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
       const expiredEpoch = authEpochRef.current;
-      void fetchAuthMe()
+      void fetchAuthMe(tokenRef.current)
         .then((restored) => {
           if (authEpochRef.current !== expiredEpoch || restored !== null) {
             return;

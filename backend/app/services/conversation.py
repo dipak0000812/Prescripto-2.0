@@ -402,9 +402,7 @@ def prepare_user_message_turn(
                 "consent.consent_to_contact": "your consent to follow up",
             }
             needed = ", ".join(missing_labels.get(field, field) for field in missing)
-            fallback = (
-                f"Before I can match providers, I still need {needed}. Could you share that?"
-            )
+            fallback = f"Before I can match providers, I still need {needed}. Could you share that?"
         else:
             fallback = build_intake_confirmation_message(intake)
 

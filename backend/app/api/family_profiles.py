@@ -40,9 +40,7 @@ router = APIRouter(prefix="/family-profiles", tags=["family profiles"])
 session_router = APIRouter(prefix="/sessions", tags=["family profiles"])
 DbSession = Annotated[Session, Depends(get_db_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
-GENERIC_RESUME_MESSAGE = (
-    "If an active saved profile exists for this number, a code has been sent."
-)
+GENERIC_RESUME_MESSAGE = "If an active saved profile exists for this number, a code has been sent."
 
 
 def _utc(value: datetime) -> datetime:
@@ -179,9 +177,7 @@ def start_resume(
         last_sent_at = verification.last_sent_at
         if last_sent_at is not None and last_sent_at.tzinfo is None:
             last_sent_at = last_sent_at.replace(tzinfo=UTC)
-        recent_sends = (
-            last_sent_at is not None and now - last_sent_at < timedelta(hours=24)
-        )
+        recent_sends = last_sent_at is not None and now - last_sent_at < timedelta(hours=24)
         if recent_sends and verification.sent_count >= 3:
             return {"message": GENERIC_RESUME_MESSAGE}
         if last_sent_at is not None and now - last_sent_at < timedelta(seconds=60):

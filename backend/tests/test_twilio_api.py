@@ -183,9 +183,9 @@ def test_twilio_voice_unavailable_when_disabled(
 def test_twilio_voice_webhook_rejects_invalid_signature(client) -> None:
     test_client, _ = client
     response = test_client.post(
-    "/twilio/voice",
-    data={"CallSid": "CA-invalid"},
-    headers={"X-Twilio-Signature": "invalid"},
+        "/twilio/voice",
+        data={"CallSid": "CA-invalid"},
+        headers={"X-Twilio-Signature": "invalid"},
     )
     assert response.status_code == 403
 
@@ -208,8 +208,8 @@ def test_twilio_webhook_fails_closed_without_validator_dependency(
     test_client, _ = client
     monkeypatch.setitem(sys.modules, "twilio.request_validator", None)
     response = test_client.post(
-    "/twilio/voice",
-    data={"CallSid": "CA-no-validator"},
-    headers={"X-Twilio-Signature": "valid-test-signature"},
+        "/twilio/voice",
+        data={"CallSid": "CA-no-validator"},
+        headers={"X-Twilio-Signature": "valid-test-signature"},
     )
     assert response.status_code == 503

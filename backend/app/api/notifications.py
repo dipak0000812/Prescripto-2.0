@@ -1,23 +1,22 @@
+import asyncio
 import json
-import time
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.db.database import get_db_session, get_session_factory
+from app.db.database import get_db_session
 from app.db.tables import InAppNotificationRecordORM
 from app.security.auth0 import (
     READ_NOTIFICATIONS,
     AuthPrincipal,
-    CredentialsDep,
-    get_current_principal,
     require_permission,
 )
+from app.services.events import event_broker
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 DbSession = Annotated[Session, Depends(get_db_session)]
@@ -98,34 +97,71 @@ def mark_notification_read(
 
 
 @router.get("/stream")
-def stream_notifications(
-    credentials: CredentialsDep,
-    settings: SettingsDep,
+async def stream_notifications(
+    request: Request,
+    principal: NotificationPrincipal,
+    db: DbSession,
+    heartbeat_seconds: float = Query(default=20.0, ge=0.1, le=60.0),
+    max_events: int | None = Query(default=None, ge=1, le=100),
 ) -> StreamingResponse:
-    principal = get_current_principal(credentials, settings)
+    rows = (
+        db.query(InAppNotificationRecordORM)
+        .filter_by(recipient_subject=principal.subject)
+        .order_by(InAppNotificationRecordORM.created_at.desc())
+        .limit(20)
+        .all()
+    )
+    initial_items = [
+        _notification_item(record).model_dump(mode="json") for record in reversed(rows)
+    ]
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[dict] = asyncio.Queue()
+    subscriber = event_broker.subscribe(
+        subject=principal.subject,
+        roles=principal.roles,
+        permissions=principal.permissions,
+        queue=queue,
+        loop=loop,
+    )
 
-    def events():
+    async def events():
+        sent = 0
         seen: set[str] = set()
-        for _ in range(60):
-            with get_session_factory()() as db:
-                rows = (
-                    db.query(InAppNotificationRecordORM)
-                    .filter_by(recipient_subject=principal.subject)
-                    .order_by(InAppNotificationRecordORM.created_at.desc())
-                    .limit(20)
-                    .all()
-                )
-            for record in reversed(rows):
-                if record.id in seen:
+        try:
+            yield ": connected\n\n"
+            for item in initial_items:
+                item_id = item["id"]
+                if item_id in seen:
                     continue
-                seen.add(record.id)
-                payload = json.dumps(
-                    _notification_item(record).model_dump(mode="json"),
-                    separators=(",", ":"),
-                )
+                seen.add(item_id)
+                payload = json.dumps(item, separators=(",", ":"))
                 yield f"event: notification\ndata: {payload}\n\n"
-            yield ": keep-alive\n\n"
-            time.sleep(10)
+                sent += 1
+                if max_events is not None and sent >= max_events:
+                    return
+
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=heartbeat_seconds)
+                    if event.get("type") == "notification" and isinstance(event.get("data"), dict):
+                        item = event["data"]
+                        item_id = str(item.get("id", ""))
+                        if not item_id or item_id in seen:
+                            continue
+                        seen.add(item_id)
+                        payload = json.dumps(item, separators=(",", ":"))
+                        yield f"event: notification\ndata: {payload}\n\n"
+                        sent += 1
+                        if max_events is not None and sent >= max_events:
+                            break
+                except TimeoutError:
+                    yield ": keep-alive\n\n"
+                    if max_events is not None:
+                        break
+        finally:
+            event_broker.unsubscribe(subscriber)
 
     return StreamingResponse(
         events(),

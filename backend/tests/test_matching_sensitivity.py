@@ -54,7 +54,7 @@ def test_scenarios_perturb_each_noncommercial_weight() -> None:
     assert "referral_fit" not in original
     for weights in scenarios.values():
         assert sum(weights.values()) == pytest.approx(1.0)
-    assert WEIGHTS == original
+    assert original == WEIGHTS
 
 
 @pytest.mark.parametrize(

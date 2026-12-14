@@ -53,9 +53,9 @@ def delete_expired_sessions(session: Session, *, retention_days: int) -> int:
         session.query(ReferralEventRecordORM).filter(
             ReferralEventRecordORM.referral_id.in_(referral_ids)
         ).delete(synchronize_session=False)
-    session.query(ReferralRecordORM).filter(
-        ReferralRecordORM.session_id.in_(expired_ids)
-    ).delete(synchronize_session=False)
+    session.query(ReferralRecordORM).filter(ReferralRecordORM.session_id.in_(expired_ids)).delete(
+        synchronize_session=False
+    )
     session.query(CallRecord).filter(CallRecord.session_id.in_(expired_ids)).delete(
         synchronize_session=False
     )

@@ -34,6 +34,8 @@ export type AdminReviewModalState = {
   application: ProviderApplication;
   decision: "approve" | "reject";
   notes: string;
+  modalError?: string | null;
+  submitting?: boolean;
 } | null;
 
 export type AdminDashboardViewProps = {
@@ -683,9 +685,12 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
   const [reviewModal, setReviewModal] = useState<AdminReviewModalState>(null);
   const [detailApplication, setDetailApplication] = useState<ProviderApplication | null>(null);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadAll = useCallback(async (options: { silent?: boolean } = {}) => {
+    const silent = options.silent ?? false;
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const [
         summary,
@@ -719,10 +724,17 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
       setReferralsPage(refsResult);
       setUsersPage(usersResult);
       setListings(providersResult);
+      if (silent) {
+        setError(null);
+      }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to load admin console");
+      if (!silent) {
+        setError(cause instanceof Error ? cause.message : "Unable to load admin console");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, [
     appPage,
@@ -747,7 +759,7 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
   const { liveStatus, lastUpdated, markUpdated } = useLiveEvents({
     enabled: isAuthorized,
     getAccessToken: auth.getAccessToken,
-    onPoll: loadAll,
+    onPoll: () => loadAll({ silent: true }),
     onEvent: (event) => {
       if (event.type === "application_submitted") {
         setNotice("New provider application received.");
@@ -756,7 +768,7 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
       } else if (event.type === "referral_created" || event.type === "referral_responded") {
         setNotice("Referral queue updated.");
       }
-      void loadAll();
+      void loadAll({ silent: true });
     },
   });
 
@@ -781,45 +793,76 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
       return;
     }
     const { application, decision, notes } = reviewModal;
-    if (decision === "reject" && notes.trim().length < 3) {
-      setError("A rejection reason of at least 3 characters is required.");
+    const trimmedNotes = notes.trim();
+    if (decision === "reject" && trimmedNotes.length < 3) {
+      setReviewModal((current) =>
+        current
+          ? { ...current, modalError: "A rejection reason of at least 3 characters is required." }
+          : null,
+      );
       return;
     }
 
-    const previousPage = applicationsPage;
     setSavingApplicationId(application.id);
     setError(null);
-    setReviewModal(null);
-
-    // Optimistically reflect the decision and rollback if API fails
-    setApplicationsPage((current) => ({
-      ...current,
-      items:
-        appStatusFilter === "pending_review"
-          ? current.items.filter((item) => item.id !== application.id)
-          : current.items.map((item) =>
-              item.id === application.id
-                ? {
-                    ...item,
-                    status: decision === "approve" ? "approved" : "rejected",
-                    rejection_reason: decision === "reject" ? notes.trim() : null,
-                  }
-                : item,
-            ),
-    }));
+    setReviewModal((current) =>
+      current ? { ...current, submitting: true, modalError: null } : null,
+    );
 
     try {
-      await reviewProviderApplication(application.id, decision, notes.trim(), auth.getAccessToken);
+      const updated = await reviewProviderApplication(
+        application.id,
+        decision,
+        trimmedNotes,
+        auth.getAccessToken,
+      );
+      setReviewModal(null);
+      setApplicationsPage((current) => {
+        const nextItems =
+          appStatusFilter === "pending_review"
+            ? current.items.filter((item) => item.id !== application.id)
+            : current.items.map((item) => (item.id === application.id ? updated : item));
+        return {
+          ...current,
+          items: nextItems,
+          total:
+            appStatusFilter === "pending_review"
+              ? Math.max(0, current.total - 1)
+              : current.total,
+        };
+      });
+      setDashboard((current) => {
+        if (!current) {
+          return current;
+        }
+        const pendingCount = Math.max(0, (current.applications.pending_review ?? 0) - 1);
+        const approvedCount =
+          (current.applications.approved ?? 0) + (decision === "approve" ? 1 : 0);
+        const rejectedCount =
+          (current.applications.rejected ?? 0) + (decision === "reject" ? 1 : 0);
+        return {
+          ...current,
+          providers: decision === "approve" ? current.providers + 1 : current.providers,
+          applications: {
+            ...current.applications,
+            pending_review: pendingCount,
+            approved: approvedCount,
+            rejected: rejectedCount,
+          },
+        };
+      });
       setNotice(
         decision === "approve"
           ? `Approved ${application.organization_name} and notified applicant.`
           : `Rejected ${application.organization_name}.`,
       );
-      await loadAll();
+      await loadAll({ silent: true });
       markUpdated();
     } catch (cause) {
-      setApplicationsPage(previousPage);
-      setError(cause instanceof Error ? cause.message : "Unable to save decision");
+      const message = cause instanceof Error ? cause.message : "Unable to save decision";
+      setReviewModal((current) =>
+        current ? { ...current, submitting: false, modalError: message } : null,
+      );
     } finally {
       setSavingApplicationId(null);
     }
@@ -916,6 +959,8 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
             application,
             decision,
             notes: "",
+            modalError: null,
+            submitting: false,
           })
         }
         onDeactivateProvider={(providerId) => void handleDeactivateProvider(providerId)}
@@ -954,6 +999,7 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
                 : "Rejection reason (required)"}
               <textarea
                 rows={3}
+                disabled={Boolean(reviewModal.submitting)}
                 required={reviewModal.decision === "reject"}
                 placeholder={
                   reviewModal.decision === "reject"
@@ -963,15 +1009,21 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
                 value={reviewModal.notes}
                 onChange={(event) =>
                   setReviewModal((current) =>
-                    current ? { ...current, notes: event.target.value } : null,
+                    current ? { ...current, notes: event.target.value, modalError: null } : null,
                   )
                 }
               />
             </label>
+            {reviewModal.modalError ? (
+              <div className="portal-error-banner" role="alert">
+                <span>{reviewModal.modalError}</span>
+              </div>
+            ) : null}
             <div className="portal-modal-actions">
               <button
                 type="button"
                 className="portal-secondary-button"
+                disabled={Boolean(reviewModal.submitting)}
                 onClick={() => setReviewModal(null)}
               >
                 Cancel
@@ -980,10 +1032,15 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
                 type="submit"
                 className={reviewModal.decision === "approve" ? "portal-primary" : "portal-danger"}
                 disabled={
-                  reviewModal.decision === "reject" && reviewModal.notes.trim().length < 3
+                  Boolean(reviewModal.submitting) ||
+                  (reviewModal.decision === "reject" && reviewModal.notes.trim().length < 3)
                 }
               >
-                {reviewModal.decision === "approve" ? "Confirm Approval" : "Confirm Rejection"}
+                {reviewModal.submitting
+                  ? "Confirming…"
+                  : reviewModal.decision === "approve"
+                    ? "Confirm Approval"
+                    : "Confirm Rejection"}
               </button>
             </div>
           </form>

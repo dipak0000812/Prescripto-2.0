@@ -422,9 +422,7 @@ def test_production_referral_requires_verified_phone_and_records_staff_handoff(
     other_provider_inbox = test_client.get("/provider/referrals")
     assert other_provider_inbox.status_code == 200
     assert other_provider_inbox.json() == []
-    other_provider_referral = test_client.get(
-        f"/provider/referrals/{item['referral_id']}"
-    )
+    other_provider_referral = test_client.get(f"/provider/referrals/{item['referral_id']}")
     assert other_provider_referral.status_code == 404
 
     app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
@@ -458,9 +456,7 @@ def test_production_referral_requires_verified_phone_and_records_staff_handoff(
 
     app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
         subject="auth0|family-test",
-        permissions=frozenset(
-            {"read:own_care_requests", "withdraw:own_care_requests"}
-        ),
+        permissions=frozenset({"read:own_care_requests", "withdraw:own_care_requests"}),
     )
     family_status = test_client.get("/family/requests")
     assert family_status.status_code == 200
@@ -533,17 +529,21 @@ def test_patient_can_submit_a_consent_verified_referral_directly_to_provider(
         "app.services.contact_verification.httpx.post",
         lambda *_args, **_kwargs: TwilioResponse(),
     )
-    assert test_client.post(
-        f"/sessions/{session_id}/select-provider",
-        json={"provider_id": "verified-provider"},
-    ).status_code == 200
-    assert test_client.post(
-        f"/sessions/{session_id}/contact-verification/start"
-    ).status_code == 200
-    assert test_client.post(
-        f"/sessions/{session_id}/contact-verification/check",
-        json={"code": "123456"},
-    ).json()["verified"] is True
+    assert (
+        test_client.post(
+            f"/sessions/{session_id}/select-provider",
+            json={"provider_id": "verified-provider"},
+        ).status_code
+        == 200
+    )
+    assert test_client.post(f"/sessions/{session_id}/contact-verification/start").status_code == 200
+    assert (
+        test_client.post(
+            f"/sessions/{session_id}/contact-verification/check",
+            json={"code": "123456"},
+        ).json()["verified"]
+        is True
+    )
 
     submitted = test_client.post(
         f"/sessions/{session_id}/confirm-referral",
@@ -587,8 +587,7 @@ def test_patient_can_submit_a_consent_verified_referral_directly_to_provider(
     assert family_notifications.json()["unread_count"] == 1
     with session_factory() as db:
         recipients = {
-            notification.recipient
-            for notification in db.query(NotificationOutboxRecordORM).all()
+            notification.recipient for notification in db.query(NotificationOutboxRecordORM).all()
         }
     assert recipients == {"care@example.in", "account-family@example.in"}
 
@@ -618,9 +617,7 @@ def test_evaluation_demo_allows_demo_listing_and_records_mock_referral(
     assert selected.status_code == 200
     assert selected.json()["status"] == "awaiting_confirmation"
 
-    blocked_verification = test_client.post(
-        f"/sessions/{session_id}/contact-verification/start"
-    )
+    blocked_verification = test_client.post(f"/sessions/{session_id}/contact-verification/start")
     assert blocked_verification.status_code == 403
 
     submitted = test_client.post(

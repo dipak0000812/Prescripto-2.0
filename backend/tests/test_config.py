@@ -38,12 +38,14 @@ def test_settings_accepts_llm_provider_alias(monkeypatch) -> None:
 
 
 def test_database_url_uses_sync_psycopg_driver() -> None:
-    assert normalize_database_url(
-        "postgresql+asyncpg://user:pass@db.example/zenkai"
-    ) == "postgresql+psycopg://user:pass@db.example/zenkai"
-    assert normalize_database_url(
-        "postgresql://user:pass@db.example/zenkai"
-    ) == "postgresql+psycopg://user:pass@db.example/zenkai"
+    assert (
+        normalize_database_url("postgresql+asyncpg://user:pass@db.example/zenkai")
+        == "postgresql+psycopg://user:pass@db.example/zenkai"
+    )
+    assert (
+        normalize_database_url("postgresql://user:pass@db.example/zenkai")
+        == "postgresql+psycopg://user:pass@db.example/zenkai"
+    )
 
 
 def test_telephony_requires_credentials_and_public_endpoints() -> None:

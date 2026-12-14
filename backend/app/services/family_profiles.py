@@ -41,9 +41,7 @@ def _fernet(settings: Settings) -> Fernet:
     try:
         return Fernet(key)
     except (ValueError, TypeError) as exc:
-        raise FamilyProfileConfigurationError(
-            "Family profile encryption key is invalid"
-        ) from exc
+        raise FamilyProfileConfigurationError("Family profile encryption key is invalid") from exc
 
 
 def phone_lookup_hash(phone: str, *, settings: Settings) -> str:
@@ -51,9 +49,7 @@ def phone_lookup_hash(phone: str, *, settings: Settings) -> str:
     try:
         key_material = base64.urlsafe_b64decode(key)
     except (ValueError, TypeError) as exc:
-        raise FamilyProfileConfigurationError(
-            "Family profile encryption key is invalid"
-        ) from exc
+        raise FamilyProfileConfigurationError("Family profile encryption key is invalid") from exc
     return hmac.new(key_material, b"phone-lookup:" + phone.encode(), hashlib.sha256).hexdigest()
 
 
@@ -85,9 +81,7 @@ def _reusable_intake(intake: IntakeRecord, phone: str) -> IntakeRecord:
             behavioral_support_needed=intake.care_needs.behavioral_support_needed,
             overnight_support_needed=intake.care_needs.overnight_support_needed,
             medical_equipment=list(intake.care_needs.medical_equipment),
-            conditions_relevant_to_care=list(
-                intake.care_needs.conditions_relevant_to_care
-            ),
+            conditions_relevant_to_care=list(intake.care_needs.conditions_relevant_to_care),
         ),
         timing=TimingInfo(
             urgency=intake.timing.urgency,
@@ -133,14 +127,10 @@ def save_family_profile(
     if normalized_phone is None:
         raise ValueError("A valid Indian mobile number is required")
     reusable = _reusable_intake(intake, normalized_phone)
-    encrypted_profile = _fernet(settings).encrypt(
-        reusable.model_dump_json().encode()
-    ).decode()
+    encrypted_profile = _fernet(settings).encrypt(reusable.model_dump_json().encode()).decode()
     lookup_hash = phone_lookup_hash(normalized_phone, settings=settings)
     profile = (
-        db.query(SavedFamilyProfileRecordORM)
-        .filter_by(phone_lookup_hash=lookup_hash)
-        .one_or_none()
+        db.query(SavedFamilyProfileRecordORM).filter_by(phone_lookup_hash=lookup_hash).one_or_none()
     )
     if profile is None:
         profile = SavedFamilyProfileRecordORM(

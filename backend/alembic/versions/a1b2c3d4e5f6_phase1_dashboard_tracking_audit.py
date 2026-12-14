@@ -52,9 +52,7 @@ def upgrade() -> None:
     )
 
     op.add_column("referrals", sa.Column("tracking_code", sa.String(length=24), nullable=True))
-    op.add_column(
-        "referrals", sa.Column("responded_at", sa.DateTime(timezone=True), nullable=True)
-    )
+    op.add_column("referrals", sa.Column("responded_at", sa.DateTime(timezone=True), nullable=True))
     op.create_index("ix_referrals_tracking_code", "referrals", ["tracking_code"], unique=True)
     op.create_index("ix_referrals_status", "referrals", ["status"], unique=False)
     op.create_index("ix_referrals_created_at", "referrals", ["created_at"], unique=False)

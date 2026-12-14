@@ -9,7 +9,7 @@ export function useLiveEvents({
   getAccessToken,
   onEvent,
   onPoll,
-  pollIntervalMs = 12000,
+  pollIntervalMs = 1000,
 }: {
   enabled: boolean;
   getAccessToken: GetAccessToken;
@@ -39,6 +39,7 @@ export function useLiveEvents({
     let cancelled = false;
     let activeController: AbortController | null = null;
     let reconnectTimer: number | null = null;
+    let hasConnectedOnce = false;
 
     const connect = () => {
       if (cancelled) {
@@ -57,6 +58,10 @@ export function useLiveEvents({
         () => {
           if (!cancelled) {
             setLiveStatus("live");
+            if (hasConnectedOnce) {
+              void Promise.resolve(onPollRef.current()).catch(() => {});
+            }
+            hasConnectedOnce = true;
           }
         },
       ).catch(() => {
@@ -64,7 +69,7 @@ export function useLiveEvents({
           return;
         }
         setLiveStatus("reconnecting");
-        reconnectTimer = window.setTimeout(connect, 3500);
+        reconnectTimer = window.setTimeout(connect, 2500);
       });
     };
 

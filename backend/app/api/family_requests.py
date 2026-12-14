@@ -163,8 +163,7 @@ def submit_user_provider_request(
         raise HTTPException(
             status_code=400,
             detail=(
-                "No pending referral found for this provider. "
-                "Complete the referral workflow first."
+                "No pending referral found for this provider. Complete the referral workflow first."
             ),
         )
 
@@ -213,8 +212,7 @@ def submit_user_provider_request(
             actor_type="family",
             actor_id=family.subject,
             notes=(
-                "Family consented to share care summary and contact details with "
-                "selected provider."
+                "Family consented to share care summary and contact details with selected provider."
             ),
             metadata_json={
                 "share_consent": payload.share_consent,
@@ -250,8 +248,7 @@ def submit_user_provider_request(
                 notification_type="new_provider_referral",
                 title="New patient care request",
                 body=(
-                    "A family submitted a consented, contact-verified request to "
-                    "your organization."
+                    "A family submitted a consented, contact-verified request to your organization."
                 ),
                 resource_id=referral.id,
             )

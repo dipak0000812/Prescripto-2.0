@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import {
   getMyProviderApplications,
@@ -419,31 +419,46 @@ export function ProviderDashboardPage({ onBack }: { onBack: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const hasApprovedRoleRef = useRef(auth.roles.includes("provider"));
+  hasApprovedRoleRef.current = auth.roles.includes("provider");
 
-  const loadProviderData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [items, notifResult] = await Promise.all([
-        getMyProviderApplications(auth.getAccessToken),
-        getNotifications(auth.getAccessToken),
-      ]);
-      setApplications(items);
-      setNotifications(notifResult.items);
-      setUnreadNotifications(notifResult.unread_count);
-      const isApproved =
-        auth.roles.includes("provider") || items.some((app) => app.status === "approved");
-      if (isApproved) {
-        setReferrals(await getProviderReferrals(auth.getAccessToken));
-      } else {
-        setReferrals([]);
+  const loadProviderData = useCallback(
+    async (options: { silent?: boolean } = {}) => {
+      const silent = options.silent ?? false;
+      if (!silent) {
+        setLoading(true);
+        setError(null);
       }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to load provider dashboard");
-    } finally {
-      setLoading(false);
-    }
-  }, [auth.getAccessToken, auth.roles]);
+      try {
+        const [items, notifResult] = await Promise.all([
+          getMyProviderApplications(auth.getAccessToken),
+          getNotifications(auth.getAccessToken),
+        ]);
+        setApplications(items);
+        setNotifications(notifResult.items);
+        setUnreadNotifications(notifResult.unread_count);
+        const isApproved =
+          hasApprovedRoleRef.current || items.some((app) => app.status === "approved");
+        if (isApproved) {
+          setReferrals(await getProviderReferrals(auth.getAccessToken));
+        } else {
+          setReferrals([]);
+        }
+        if (silent) {
+          setError(null);
+        }
+      } catch (cause) {
+        if (!silent) {
+          setError(cause instanceof Error ? cause.message : "Unable to load provider dashboard");
+        }
+      } finally {
+        if (!silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [auth.getAccessToken],
+  );
 
   useEffect(() => {
     if (!isAuthorized) {
@@ -455,16 +470,49 @@ export function ProviderDashboardPage({ onBack }: { onBack: () => void }) {
   const { liveStatus, lastUpdated, markUpdated } = useLiveEvents({
     enabled: isAuthorized,
     getAccessToken: auth.getAccessToken,
-    onPoll: loadProviderData,
+    onPoll: () => loadProviderData({ silent: true }),
     onEvent: (event) => {
       if (event.type === "application_decided") {
-        const nextStatus = String(event.data.status ?? "updated").replaceAll("_", " ");
+        const appId = typeof event.data.application_id === "string" ? event.data.application_id : null;
+        const rawStatus = typeof event.data.status === "string" ? event.data.status : null;
+        const providerId = typeof event.data.provider_id === "string" ? event.data.provider_id : null;
+        const reviewedAt =
+          typeof event.data.reviewed_at === "string"
+            ? event.data.reviewed_at
+            : new Date().toISOString();
+        const rejectionReason =
+          typeof event.data.rejection_reason === "string" ? event.data.rejection_reason : null;
+        const reviewNotes =
+          typeof event.data.review_notes === "string" ? event.data.review_notes : rejectionReason;
+        if (rawStatus) {
+          setApplications((current) =>
+            current.map((item) =>
+              item.id === appId || (!appId && item.status === "pending_review")
+                ? {
+                    ...item,
+                    status: rawStatus,
+                    provider_id: providerId ?? item.provider_id,
+                    reviewed_at: reviewedAt,
+                    rejection_reason:
+                      rawStatus === "rejected"
+                        ? (rejectionReason ?? item.rejection_reason)
+                        : null,
+                    review_notes: reviewNotes ?? item.review_notes,
+                  }
+                : item,
+            ),
+          );
+          if (rawStatus === "approved") {
+            hasApprovedRoleRef.current = true;
+          }
+        }
+        const nextStatus = String(rawStatus ?? "updated").replaceAll("_", " ");
         setToast(`Your organization verification was updated: ${nextStatus}.`);
         void auth.refreshSession();
-      } else if (event.type === "referral_created") {
+      } else if (event.type === "new_referral" || event.type === "referral_created") {
         setToast("A new care referral was assigned to your agency.");
       }
-      void loadProviderData();
+      void loadProviderData({ silent: true });
     },
   });
 

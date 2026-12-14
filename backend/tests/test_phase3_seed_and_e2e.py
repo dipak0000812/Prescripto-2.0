@@ -1,5 +1,6 @@
 import asyncio
 import json
+import secrets
 
 import httpx
 import pytest
@@ -36,7 +37,7 @@ def _make_memory_db():
 @pytest.fixture()
 def isolated_db(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("DATABASE_URL", "sqlite+pysqlite:///:memory:")
-    monkeypatch.setenv("JWT_SECRET", "phase3-e2e-secret-key-with-plenty-of-length-123456")
+    monkeypatch.setenv("JWT_SECRET", secrets.token_urlsafe(32))
     monkeypatch.setenv("PUBLIC_DEMO_MODE", "false")
     monkeypatch.setenv("ZENKAI_DEPLOYMENT_MODE", "development")
     monkeypatch.setenv("ENABLE_OLLAMA", "false")
@@ -63,9 +64,7 @@ def isolated_db(monkeypatch: pytest.MonkeyPatch):
     clear_settings_cache()
 
 
-def test_seed_dev_refuses_outside_local_mode(
-    isolated_db, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_seed_dev_refuses_outside_local_mode(isolated_db, monkeypatch: pytest.MonkeyPatch) -> None:
     for mode in ("development", "evaluation", "staging", "production"):
         monkeypatch.setenv("ZENKAI_DEPLOYMENT_MODE", mode)
         clear_settings_cache()
@@ -85,9 +84,7 @@ def test_seed_dev_creates_admin_three_providers_and_ten_referrals(
 
     with isolated_db() as db:
         admins = [
-            user
-            for user in db.query(UserRecordORM).all()
-            if "admin" in (user.roles_json or [])
+            user for user in db.query(UserRecordORM).all() if "admin" in (user.roles_json or [])
         ]
         assert len(admins) == 1
         apps = db.query(ProviderApplicationRecordORM).all()

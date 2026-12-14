@@ -318,10 +318,15 @@ async function authErrorMessage(response: Response, fallback: string): Promise<s
   return fallback;
 }
 
-export async function fetchAuthMe(): Promise<AccountSummary | null> {
+export async function fetchAuthMe(accessToken?: string | null): Promise<AccountSummary | null> {
+  const headers = new Headers();
+  if (accessToken && accessToken !== COOKIE_AUTH_TOKEN) {
+    headers.set("Authorization", `Bearer ${accessToken}`);
+  }
   const response = await fetch(`${API_BASE}/auth/me`, {
     credentials: "include",
     cache: "no-store",
+    headers,
   });
   if (response.status === 401) {
     return null;

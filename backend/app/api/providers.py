@@ -261,6 +261,7 @@ def approve_provider_application(
         is_demo=is_demo,
     )
     now = datetime.now(UTC)
+    approval_note = payload.verification_notes.strip() or "Approved by administrator."
     provider_row = ProviderRecordORM(
         id=provider.id,
         name=provider.name,
@@ -288,11 +289,11 @@ def approve_provider_application(
             provider_id=provider.id,
             event="demo_application_approved" if is_demo else "approved",
             actor_id=reviewer.subject,
-            notes=payload.verification_notes.strip(),
+            notes=approval_note,
         )
     )
     application.status = "approved"
-    application.review_notes = payload.verification_notes.strip()
+    application.review_notes = approval_note
     application.reviewed_by = reviewer.subject
     application.reviewed_at = now
     application.provider_id = provider.id
@@ -309,7 +310,7 @@ def approve_provider_application(
         action="approve_application",
         target_type="provider_application",
         target_id=application.id,
-        notes=payload.verification_notes.strip(),
+        notes=approval_note,
         metadata={"provider_id": provider.id, "is_demo": is_demo},
     )
     db.flush()
@@ -335,6 +336,8 @@ def approve_provider_application(
             "provider_id": provider.id,
             "organization_name": application.organization_name,
             "status": "approved",
+            "review_notes": approval_note,
+            "reviewed_at": now.isoformat(),
         },
         roles={"admin", "staff"},
         user_ids={application.auth0_subject},
@@ -360,10 +363,11 @@ def reject_provider_application(
         raise HTTPException(status_code=409, detail="Application is no longer pending review")
 
     reason = payload.reason.strip()
+    now = datetime.now(UTC)
     application.status = "rejected"
     application.review_notes = reason
     application.reviewed_by = reviewer.subject
-    application.reviewed_at = datetime.now(UTC)
+    application.reviewed_at = now
     record_audit_event(
         db,
         actor_id=reviewer.subject,
@@ -396,6 +400,7 @@ def reject_provider_application(
             "organization_name": application.organization_name,
             "status": "rejected",
             "rejection_reason": reason,
+            "reviewed_at": now.isoformat(),
         },
         roles={"admin", "staff"},
         user_ids={application.auth0_subject},

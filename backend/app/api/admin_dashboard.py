@@ -144,9 +144,7 @@ def get_admin_dashboard(
     inactive_verified = verified_count - active_verified
 
     approved_applications = (
-        db.query(ProviderApplicationRecordORM)
-        .filter_by(status="approved")
-        .all()
+        db.query(ProviderApplicationRecordORM).filter_by(status="approved").all()
     )
     provider_subjects = {app.auth0_subject for app in approved_applications}
     new_providers_7d = sum(
@@ -169,9 +167,11 @@ def get_admin_dashboard(
         .group_by(ProviderApplicationRecordORM.status)
         .all()
     }
-    referrals = db.query(ReferralRecordORM).filter(
-        ReferralRecordORM.status != "awaiting_confirmation"
-    ).all()
+    referrals = (
+        db.query(ReferralRecordORM)
+        .filter(ReferralRecordORM.status != "awaiting_confirmation")
+        .all()
+    )
     referral_counts: dict[str, int] = {}
     for row in referrals:
         referral_counts[row.status] = referral_counts.get(row.status, 0) + 1
@@ -184,14 +184,10 @@ def get_admin_dashboard(
     new_referrals_30d = sum(1 for row in referrals if _ensure_utc(row.created_at) >= cutoff_30d)
 
     signup_timestamps = [
-        row.created_at
-        for row in users
-        if _ensure_utc(row.created_at).date() >= first_day
+        row.created_at for row in users if _ensure_utc(row.created_at).date() >= first_day
     ]
     referral_timestamps = [
-        row.created_at
-        for row in referrals
-        if _ensure_utc(row.created_at).date() >= first_day
+        row.created_at for row in referrals if _ensure_utc(row.created_at).date() >= first_day
     ]
 
     return AdminDashboardResponse(
@@ -244,8 +240,7 @@ def get_admin_analytics(
         for user in users
         if _in_window(user.created_at)
         and (
-            "provider_applicant" in (user.roles_json or [])
-            or "provider" in (user.roles_json or [])
+            "provider_applicant" in (user.roles_json or []) or "provider" in (user.roles_json or [])
         )
     ]
 
@@ -295,9 +290,7 @@ def list_admin_users(
     if clean_role and clean_role != "all" and clean_role not in allowed_roles:
         raise HTTPException(status_code=422, detail="Invalid role filter")
 
-    approved_apps = (
-        db.query(ProviderApplicationRecordORM).filter_by(status="approved").all()
-    )
+    approved_apps = db.query(ProviderApplicationRecordORM).filter_by(status="approved").all()
     approved_by_subject = {app.auth0_subject: app for app in approved_apps}
     all_users = db.query(UserRecordORM).order_by(UserRecordORM.created_at.desc()).all()
 

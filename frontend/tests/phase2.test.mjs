@@ -454,3 +454,54 @@ test("AuthModal never pre-populates another email or personal name placeholder a
     await cleanup();
   }
 });
+
+test("fetchAuthMe forwards explicit Bearer token to prevent cross-tab cookie overwrite", async () => {
+  const capturedHeaders = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.window = { __ZENKAI_CONFIG__: { apiBaseUrl: "", publicDemo: false } };
+  globalThis.fetch = async (_url, init = {}) => {
+    capturedHeaders.push(new Headers(init.headers).get("Authorization"));
+    return new Response(
+      JSON.stringify({
+        subject: "local|prov-1",
+        email: "prov@zenkai.care",
+        name: "Prov",
+        roles: ["provider"],
+        permissions: ["submit:provider_application"],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+  const { mod, cleanup } = await loadFrontendModule("src/api.ts");
+  try {
+    await mod.fetchAuthMe("prov-jwt-token");
+    await mod.fetchAuthMe(mod.COOKIE_AUTH_TOKEN);
+    assert.equal(capturedHeaders[0], "Bearer prov-jwt-token");
+    assert.equal(capturedHeaders[1], null);
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete globalThis.window;
+    await cleanup();
+  }
+});
+
+test("AdminDashboard keeps review modal open with inline error on failure and ProviderDashboard patches SSE updates immediately", async () => {
+  const [adminSource, providerSource, liveSource] = await Promise.all([
+    readFile(path.join(frontendDir, "src/AdminDashboard.tsx"), "utf8"),
+    readFile(path.join(frontendDir, "src/ProviderDashboard.tsx"), "utf8"),
+    readFile(path.join(frontendDir, "src/useLiveEvents.ts"), "utf8"),
+  ]);
+
+  // AdminDashboard: modalError inline, modal stays open until reviewProviderApplication resolves
+  assert.match(adminSource, /modalError/);
+  assert.match(adminSource, /submitting/);
+  assert.doesNotMatch(adminSource, /Verification note \(optional\)[\s\S]{0,1200}setReviewModal\(null\);\s*\n\s*\/\/ Optimistically/);
+
+  // ProviderDashboard: handles both new_referral and referral_created and patches application_decided immediately
+  assert.match(providerSource, /event\.type === "new_referral"\s*\|\|\s*event\.type === "referral_created"/);
+  assert.match(providerSource, /setApplications\(/);
+  assert.match(providerSource, /silent/);
+
+  // useLiveEvents: responsive polling fallback <= 5000ms
+  assert.match(liveSource, /pollIntervalMs = [1-5]000/);
+});

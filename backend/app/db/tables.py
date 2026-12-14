@@ -118,9 +118,7 @@ class ProviderRecordORM(Base):
     name: Mapped[str] = mapped_column(String(255))
     provider_type: Mapped[str] = mapped_column(String(64))
     payload_json: Mapped[dict] = mapped_column(JSON)
-    verification_status: Mapped[str] = mapped_column(
-        String(32), default="unverified", index=True
-    )
+    verification_status: Mapped[str] = mapped_column(String(32), default="unverified", index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     user_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     application_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
@@ -134,9 +132,7 @@ class ProviderRecordORM(Base):
 
 class ProviderApplicationRecordORM(Base):
     __tablename__ = "provider_applications"
-    __table_args__ = (
-        Index("ix_provider_applications_status_created_at", "status", "created_at"),
-    )
+    __table_args__ = (Index("ix_provider_applications_status_created_at", "status", "created_at"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     auth0_subject: Mapped[str] = mapped_column(String(255), index=True)
@@ -196,9 +192,7 @@ class MatchRecordORM(Base):
 
 class ReferralRecordORM(Base):
     __tablename__ = "referrals"
-    __table_args__ = (
-        Index("ix_referrals_status_created_at", "status", "created_at"),
-    )
+    __table_args__ = (Index("ix_referrals_status_created_at", "status", "created_at"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     session_id: Mapped[str] = mapped_column(
@@ -217,9 +211,7 @@ class ReferralRecordORM(Base):
     share_consent_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    responded_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
     )
@@ -344,9 +336,7 @@ class UserRecordORM(Base):
 
 class AuditLogRecordORM(Base):
     __tablename__ = "audit_log"
-    __table_args__ = (
-        Index("ix_audit_log_target_type_id", "target_type", "target_id"),
-    )
+    __table_args__ = (Index("ix_audit_log_target_type_id", "target_type", "target_id"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     actor_id: Mapped[str] = mapped_column(String(255), index=True)

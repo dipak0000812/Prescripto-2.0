@@ -34,9 +34,7 @@ def upgrade() -> None:
         sa.Column("encrypted_profile", sa.Text(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-        sa.ForeignKeyConstraint(
-            ["auth0_subject"], ["users.auth0_subject"], ondelete="CASCADE"
-        ),
+        sa.ForeignKeyConstraint(["auth0_subject"], ["users.auth0_subject"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("auth0_subject"),
     )
     op.create_table(

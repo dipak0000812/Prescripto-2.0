@@ -26,7 +26,8 @@ export default function NotificationBell() {
     }
 
     let active = true;
-    const streamController = new AbortController();
+    let streamController: AbortController | null = null;
+    let reconnectTimer: number | null = null;
     const knownIds = new Set<string>();
 
     const applyNotification = (notification: InAppNotification) => {
@@ -59,21 +60,38 @@ export default function NotificationBell() {
       }
     };
 
+    const connectStream = () => {
+      if (!active) {
+        return;
+      }
+      streamController = new AbortController();
+      const currentSignal = streamController.signal;
+      void streamNotifications(auth.getAccessToken, applyNotification, currentSignal).catch(
+        (cause: unknown) => {
+          if (cause instanceof DOMException && cause.name === "AbortError") {
+            return;
+          }
+          if (active && !currentSignal.aborted) {
+            setError(cause instanceof Error ? cause.message : "Live notifications are unavailable");
+            reconnectTimer = window.setTimeout(() => {
+              void refresh();
+              connectStream();
+            }, 3500);
+          }
+        },
+      );
+    };
+
     void refresh();
-    const pollingTimer = window.setInterval(() => void refresh(), 30000);
-    void streamNotifications(auth.getAccessToken, applyNotification, streamController.signal)
-      .catch((cause: unknown) => {
-        if (cause instanceof DOMException && cause.name === "AbortError") {
-          return;
-        }
-        if (active && !streamController.signal.aborted) {
-          setError(cause instanceof Error ? cause.message : "Live notifications are unavailable");
-        }
-      });
+    connectStream();
+    const pollingTimer = window.setInterval(() => void refresh(), 15000);
 
     return () => {
       active = false;
-      streamController.abort();
+      streamController?.abort();
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+      }
       window.clearInterval(pollingTimer);
     };
   }, [auth.authenticated, auth.subject, auth.getAccessToken, auth.permissions]);

@@ -93,15 +93,32 @@ class ProviderApplicationResponse(BaseModel):
 
 
 class ProviderApplicationReview(BaseModel):
-    verification_notes: str = Field(min_length=20, max_length=2000)
+    verification_notes: str = Field(default="", max_length=2000)
+
+
+def _strip_required_reason(value: str) -> str:
+    cleaned = value.strip()
+    if len(cleaned) < 3:
+        raise ValueError("Reason must be at least 3 characters")
+    return cleaned
 
 
 class ProviderApplicationReject(BaseModel):
-    reason: str = Field(min_length=10, max_length=2000)
+    reason: str = Field(min_length=3, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        return _strip_required_reason(value)
 
 
 class ProviderDeactivationRequest(BaseModel):
-    reason: str = Field(min_length=10, max_length=2000)
+    reason: str = Field(min_length=3, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        return _strip_required_reason(value)
 
 
 class ProviderListingResponse(BaseModel):
