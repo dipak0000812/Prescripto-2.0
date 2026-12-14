@@ -102,13 +102,14 @@ test("cookie and in-memory auth avoids localStorage persistence", async () => {
   assert.match(apiSource, /\/auth\/logout/);
   assert.match(apiSource, /\/auth\/me/);
   assert.match(apiSource, /credentials:\s*["']include["']/);
-  assert.match(appSource, /portal === "provider" \|\| portal === "staff" \|\| portal === "patient" \|\| portal === "admin"/);
-  assert.match(appSource, /params\.get\("workspace"\) !== "care"/);
-  assert.match(appSource, /const portal = getInitialPortalPage\(\);[\s\S]*if \(portal\)/);
+  assert.match(appSource, /parseRoute\(window\.location\.pathname,\s*window\.location\.search\)/);
+  assert.match(appSource, /resolvePostAuthRoute\(route,\s*auth\)/);
+  assert.match(appSource, /navigateTo\(nextRoute/);
   assert.match(landingSource, /authLoading \? \(/);
   assert.match(landingSource, /showSignOut \? \(/);
   assert.match(landingSource, /Sign out/);
-  assert.match(landingSource, />\s*Log in\s*</);
+  assert.match(landingSource, /Log in/);
+  assert.match(landingSource, /Create provider account/);
   assert.match(apiSource, /if \(!token\)/);
   assert.match(apiSource, /headers\.set\("Authorization", `Bearer \$\{token\}`\)/);
   assert.match(apiSource, /allowAnonymous = options\.allowAnonymous \?\? false/);

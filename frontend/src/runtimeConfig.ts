@@ -15,5 +15,5 @@ declare global {
 }
 
 export function getRuntimeConfig(): ZenkaiRuntimeConfig {
-  return window.__ZENKAI_CONFIG__ ?? {};
+  return typeof window === "undefined" ? {} : (window.__ZENKAI_CONFIG__ ?? {});
 }

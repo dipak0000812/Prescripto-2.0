@@ -1,6 +1,7 @@
 import {
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -14,22 +15,25 @@ import {
   confirmReferral,
   createSession,
   fetchDemoScript,
-  getFamilyCareRequests,
   getSession,
   intakeFieldLabel,
-  saveFamilyProfile,
   selectProvider,
-  startContactVerification,
   sendMessageStream,
-  withdrawFamilyCareRequest,
+  startContactVerification,
 } from "./api";
-import type {
-  FamilyCareRequestItem,
-  MatchResult,
-  ResumedSession,
-  SessionDetail,
-  SessionMessage,
-} from "./api";
+import type { MatchResult, SessionDetail, SessionMessage } from "./api";
+import { useAuthSession } from "./authContext";
+import { contactPhoneConfigured, contactPhoneDisplay, contactPhoneTelUri } from "./contact";
+import { isPublicDemoMode } from "./demoMode";
+import LandingPage from "./LandingPage";
+import { abortListening, isMicSupported, listenForSpeech, requestMicAccess } from "./mic";
+import NotificationBell from "./NotificationBell";
+import {
+  parseRoute,
+  resolvePostAuthRoute,
+  routeToPath,
+  type AppRoute,
+} from "./routing";
 import {
   enqueueSpeech,
   isSpeechSupported,
@@ -38,29 +42,14 @@ import {
   stopSpeech,
   waitForSpeechToFinish,
 } from "./speech";
-import { abortListening, isMicSupported, listenForSpeech, requestMicAccess } from "./mic";
-import { contactPhoneConfigured, contactPhoneDisplay, contactPhoneTelUri } from "./contact";
-import { isPublicDemoMode } from "./demoMode";
-import LandingPage from "./LandingPage";
-import NotificationBell from "./NotificationBell";
-import { useAuthSession } from "./authContext";
 import "./App.css";
 
-const ProviderOnboardingPage = lazy(() =>
-  import("./PortalPages").then((module) => ({ default: module.ProviderOnboardingPage })),
-);
-const StaffPortalPage = lazy(() =>
-  import("./PortalPages").then((module) => ({ default: module.StaffPortalPage })),
-);
-const PatientDashboardPage = lazy(() =>
-  import("./PortalPages").then((module) => ({ default: module.PatientDashboardPage })),
-);
-const AdminDashboardPage = lazy(() =>
-  import("./PortalPages").then((module) => ({ default: module.AdminDashboardPage })),
-);
+const ProviderDashboardPage = lazy(() => import("./ProviderDashboard"));
+const StaffPortalPage = lazy(() => import("./PortalPages"));
+const AdminDashboardPage = lazy(() => import("./AdminDashboard"));
+const TrackRequestPage = lazy(() => import("./TrackRequestPage"));
 const LegalPages = lazy(() => import("./LegalPages"));
 
-type PortalPage = "provider" | "staff" | "care" | "patient" | "admin" | null;
 const REQUIRED_INTAKE_FIELDS = [
   "caller.name",
   "caller.phone",
@@ -75,63 +64,18 @@ const REQUIRED_INTAKE_FIELDS = [
 
 const ALL_REQUIRED_FIELDS = [...REQUIRED_INTAKE_FIELDS];
 
-function getInitialPortalPage(): Exclude<PortalPage, "care" | null> | null {
-  const portal = new URLSearchParams(window.location.search).get("portal");
-  return portal === "provider" || portal === "staff" || portal === "patient" || portal === "admin"
-    ? portal
-    : null;
-}
-
-function shouldShowLandingPage(): boolean {
-  const params = new URLSearchParams(window.location.search);
-  return (
-    getInitialPortalPage() === null
-    && params.get("workspace") !== "care"
-  );
-}
-
-function defaultPortalForAuth(auth: {
-  roles: string[];
-  permissions: string[];
-}): Exclude<PortalPage, "care"> {
-  if (auth.permissions.includes("view:admin_dashboard")) {
-    return "admin";
-  }
-  if (auth.permissions.includes("read:operator")) {
-    return "staff";
-  }
-  if (auth.roles.includes("provider_applicant") || auth.roles.includes("provider")) {
-    return "provider";
-  }
-  if (auth.roles.includes("patient")) {
-    return "patient";
-  }
-  return null;
-}
-
-function canAccessPortal(
-  portal: Exclude<PortalPage, "care" | null>,
-  auth: { roles: string[]; permissions: string[] },
-): boolean {
-  if (portal === "admin") {
-    return auth.permissions.includes("view:admin_dashboard");
-  }
-  if (portal === "staff") {
-    return auth.permissions.includes("read:operator");
-  }
-  if (portal === "provider") {
-    return auth.roles.includes("provider_applicant") || auth.roles.includes("provider");
-  }
-  return auth.roles.includes("patient");
+function readTrackingCodeFromSearch(search: string): string {
+  return new URLSearchParams(search).get("code")?.trim().toUpperCase() ?? "";
 }
 
 function App() {
   const auth = useAuthSession();
-  const [portalPage, setPortalPage] = useState<Exclude<PortalPage, "care">>(
-    getInitialPortalPage,
+  const [route, setRoute] = useState<AppRoute>(() =>
+    parseRoute(window.location.pathname, window.location.search),
   );
-  const [showLanding, setShowLanding] = useState(shouldShowLandingPage);
-  const [autoRouted, setAutoRouted] = useState(false);
+  const [initialTrackingCode, setInitialTrackingCode] = useState<string>(() =>
+    readTrackingCodeFromSearch(window.location.search),
+  );
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<SessionMessage[]>([]);
   const [matches, setMatches] = useState<MatchResult[]>([]);
@@ -146,18 +90,15 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const [referralStatus, setReferralStatus] = useState<string | null>(null);
   const [referralReferenceId, setReferralReferenceId] = useState<string | null>(null);
-  const [familyRequests, setFamilyRequests] = useState<FamilyCareRequestItem[]>([]);
-  const [familyRequestsLoading, setFamilyRequestsLoading] = useState(false);
-  const [familyRequestsError, setFamilyRequestsError] = useState<string | null>(null);
+  const [referralTrackingCode, setReferralTrackingCode] = useState<string | null>(null);
   const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null);
   const [contactVerified, setContactVerified] = useState(false);
   const [verificationSent, setVerificationSent] = useState(false);
   const [verificationCode, setVerificationCode] = useState("");
   const [shareConsent, setShareConsent] = useState(false);
-  const [saveProfileForFuture, setSaveProfileForFuture] = useState(false);
-  const [savedProfileExpiry, setSavedProfileExpiry] = useState<string | null>(null);
   const [demoRunning, setDemoRunning] = useState(false);
   const [liveUserTranscript, setLiveUserTranscript] = useState<string | null>(null);
+
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const micEnabledRef = useRef(false);
   const runDemoOnWorkspaceOpenRef = useRef(false);
@@ -167,8 +108,35 @@ function App() {
   const micSupported = useMemo(() => isMicSupported(), []);
   const publicDemo = useMemo(() => isPublicDemoMode(), []);
   const simulatedReferral = publicDemo || referralStatus === "mock_complete";
-  const requireFamilyAuth = import.meta.env.PROD && !publicDemo;
   const requirePhoneVerification = import.meta.env.PROD && !publicDemo;
+
+  const navigateTo = useCallback(
+    (
+      nextRoute: Exclude<AppRoute, "legal">,
+      options?: { trackingCode?: string | null; replace?: boolean },
+    ) => {
+      const code = options?.trackingCode?.trim().toUpperCase() ?? "";
+      if (nextRoute === "track") {
+        setInitialTrackingCode(code);
+      }
+      const nextUrl = routeToPath(nextRoute, code);
+      const method = options?.replace ? "replaceState" : "pushState";
+      if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+        window.history[method](window.history.state, "", nextUrl);
+      }
+      setRoute(nextRoute);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setRoute(parseRoute(window.location.pathname, window.location.search));
+      setInitialTrackingCode(readTrackingCodeFromSearch(window.location.search));
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
 
   useEffect(() => {
     micEnabledRef.current = micEnabled;
@@ -178,58 +146,32 @@ function App() {
     if (!auth.authenticated) {
       if (wasAuthenticatedRef.current) {
         wasAuthenticatedRef.current = false;
-        updateAppRoute(null);
-        setPortalPage(null);
-        setShowLanding(true);
+        if (route === "provider" || route === "staff" || route === "admin") {
+          navigateTo("landing", { replace: true });
+        }
       }
-      setAutoRouted(false);
       return;
     }
-    wasAuthenticatedRef.current = true;
-    if (auth.accountLoading || autoRouted) {
+    if (auth.accountLoading) {
       return;
     }
-    const portal = getInitialPortalPage();
-    const workspace = new URLSearchParams(window.location.search).get("workspace");
-    if (portal) {
-      if (canAccessPortal(portal, auth)) {
-        setPortalPage(portal);
-        setShowLanding(false);
-        setAutoRouted(true);
-        return;
+    if (!wasAuthenticatedRef.current) {
+      wasAuthenticatedRef.current = true;
+      const nextRoute = resolvePostAuthRoute(route, auth);
+      if (nextRoute !== route && nextRoute !== "legal") {
+        navigateTo(nextRoute, { replace: true });
       }
-      const fallbackPortal = defaultPortalForAuth(auth);
-      if (fallbackPortal) {
-        updateAppRoute(fallbackPortal);
-        setPortalPage(fallbackPortal);
-        setShowLanding(false);
-        setAutoRouted(true);
-        return;
-      }
-    } else if (workspace === "care") {
-      setPortalPage(null);
-      setShowLanding(false);
-      setAutoRouted(true);
-    } else if (window.location.pathname === "/" || window.location.pathname === "/index.html") {
-      const defaultPortal = defaultPortalForAuth(auth);
-      if (defaultPortal) {
-        updateAppRoute(defaultPortal);
-        setPortalPage(defaultPortal);
-        setShowLanding(false);
-      }
-      setAutoRouted(true);
     }
   }, [
     auth,
     auth.accountLoading,
     auth.authenticated,
-    auth.permissions,
-    auth.roles,
-    autoRouted,
+    navigateTo,
+    route,
   ]);
 
   useEffect(() => {
-    if (showLanding || portalPage !== null) {
+    if (route !== "care") {
       return;
     }
     if (runDemoOnWorkspaceOpenRef.current) {
@@ -239,52 +181,7 @@ function App() {
     if (!sessionId) {
       void bootstrapSession();
     }
-  }, [portalPage, showLanding, sessionId]);
-
-  useEffect(() => {
-    if (
-      !auth.authenticated ||
-      auth.accountLoading ||
-      !auth.roles.includes("patient") ||
-      publicDemo
-    ) {
-      setFamilyRequests([]);
-      setFamilyRequestsError(null);
-      return;
-    }
-    let active = true;
-    setFamilyRequestsLoading(true);
-    setFamilyRequestsError(null);
-    void getFamilyCareRequests(auth.getAccessToken)
-      .then((requests) => {
-        if (active) {
-          setFamilyRequests(requests);
-        }
-      })
-      .catch((cause: unknown) => {
-        if (active) {
-          setFamilyRequestsError(
-            cause instanceof Error ? cause.message : "Unable to load your care requests",
-          );
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setFamilyRequestsLoading(false);
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [
-    auth.accountLoading,
-    auth.authenticated,
-    auth.getAccessToken,
-    auth.roles,
-    publicDemo,
-    referralReferenceId,
-    referralStatus,
-  ]);
+  }, [route, sessionId]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -319,6 +216,9 @@ function App() {
     );
     setReferralStatus(detail.referral?.status ?? null);
     setReferralReferenceId(detail.referral?.reference_id ?? null);
+    if (detail.referral?.tracking_code) {
+      setReferralTrackingCode(detail.referral.tracking_code);
+    }
     setSelectedProviderId(detail.referral?.provider_id ?? null);
     setContactVerified(detail.contact_verified);
   }
@@ -353,8 +253,8 @@ function App() {
       setMatches(reply.matches ?? []);
       setCareRecommendation(reply.care_recommendation);
       const storageConsentPending =
-        reply.state === "DISCLOSURE_AND_CONSENT"
-        && reply.intake.consent?.consent_to_store_information !== true;
+        reply.state === "DISCLOSURE_AND_CONSENT" &&
+        reply.intake.consent?.consent_to_store_information !== true;
       await refreshSession(activeSessionId, storageConsentPending);
       if (shouldSpeakAssistant) {
         abortListening();
@@ -513,7 +413,7 @@ function App() {
   }
 
   async function handleRunDemo() {
-    if (loading || demoRunning) {
+    if (!publicDemo || loading || demoRunning) {
       return;
     }
     setDemoRunning(true);
@@ -523,6 +423,7 @@ function App() {
     setCareRecommendation(undefined);
     setReferralStatus(null);
     setReferralReferenceId(null);
+    setReferralTrackingCode(null);
     setSelectedProviderId(null);
     setContactVerified(false);
     setVerificationSent(false);
@@ -619,14 +520,6 @@ function App() {
     if (!sessionId || !selectedProviderId || !shareConsent) {
       return;
     }
-    if (requireFamilyAuth && !auth.authenticated) {
-      setError(
-        auth.configured
-          ? "Sign in before submitting a care request."
-          : "Authentication is not configured, so a care request cannot be submitted.",
-      );
-      return;
-    }
     if (requirePhoneVerification && !contactVerified) {
       setError("Verify your contact number before submitting the referral.");
       return;
@@ -638,46 +531,19 @@ function App() {
         sessionId,
         true,
         auth.authenticated ? auth.getAccessToken : undefined,
-        !auth.authenticated,
+        true,
         sendDirectly,
       );
       setReferralStatus(referral.status);
       setReferralReferenceId(referral.reference_id);
-      await refreshSession(sessionId);
-      // Provide feedback based on status
-      if (referral.status === "pending_operator_review") {
-        setError(
-          "Your request has been received by the Zenkai care team. A care navigator will review it and coordinate with the selected provider."
-        );
-      } else if (referral.status === "pending_provider_response") {
-        setError(
-          "Your consented request has been sent to the selected provider's dashboard. You will be notified when they respond."
-        );
-      } else if (referral.status === "mock_complete") {
-        setError(
-          "Your referral request has been recorded (demo mode). No real provider was contacted."
-        );
+      if (referral.tracking_code) {
+        setReferralTrackingCode(referral.tracking_code);
       }
+      await refreshSession(sessionId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to submit referral");
     } finally {
       setLoading(false);
-    }
-  }
-
-  async function handleFamilySignIn() {
-    await handlePatientAuthentication(false);
-  }
-
-  async function handlePatientAuthentication(signUp: boolean) {
-    setError(null);
-    try {
-      await auth.login({
-        role: "patient",
-        screenHint: signUp ? "signup" : undefined,
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to sign in");
     }
   }
 
@@ -691,67 +557,9 @@ function App() {
       const detail = await getSession(sessionId);
       setReferralStatus(detail.referral?.status ?? null);
       setReferralReferenceId(detail.referral?.reference_id ?? null);
+      setReferralTrackingCode(detail.referral?.tracking_code ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to refresh referral status");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleRefreshFamilyRequests() {
-    setFamilyRequestsLoading(true);
-    setFamilyRequestsError(null);
-    try {
-      setFamilyRequests(await getFamilyCareRequests(auth.getAccessToken));
-    } catch (err) {
-      setFamilyRequestsError(
-        err instanceof Error ? err.message : "Unable to refresh your care requests",
-      );
-    } finally {
-      setFamilyRequestsLoading(false);
-    }
-  }
-
-  async function handleWithdrawFamilyRequest(request: FamilyCareRequestItem) {
-    if (!window.confirm(`Withdraw request ${request.reference_id}?`)) {
-      return;
-    }
-    setFamilyRequestsLoading(true);
-    setFamilyRequestsError(null);
-    try {
-      const updated = await withdrawFamilyCareRequest(
-        request.reference_id,
-        auth.getAccessToken,
-      );
-      setFamilyRequests((current) =>
-        current.map((item) =>
-          item.reference_id === updated.reference_id ? updated : item,
-        ),
-      );
-      if (request.reference_id === referralReferenceId) {
-        setReferralStatus(updated.status);
-      }
-    } catch (err) {
-      setFamilyRequestsError(
-        err instanceof Error ? err.message : "Unable to withdraw this care request",
-      );
-    } finally {
-      setFamilyRequestsLoading(false);
-    }
-  }
-
-  async function handleSaveFamilyProfile() {
-    if (!sessionId || !saveProfileForFuture || !contactVerified) {
-      setError("Choose to save the profile and verify your mobile number first.");
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const savedProfile = await saveFamilyProfile(sessionId);
-      setSavedProfileExpiry(savedProfile.expires_at);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to save this care profile");
     } finally {
       setLoading(false);
     }
@@ -795,97 +603,19 @@ function App() {
     void enqueueSpeech("assistant", text);
   }
 
-  function openCareWorkspace() {
-    updateAppRoute("care");
-    setPortalPage(null);
-    setShowLanding(false);
-  }
-
-  function openProviderPortal() {
-    updateAppRoute("provider");
-    setPortalPage("provider");
-    setShowLanding(false);
-  }
-
-  function openStaffPortal() {
-    updateAppRoute("staff");
-    setPortalPage("staff");
-    setShowLanding(false);
-  }
-
-  function openPatientDashboard() {
-    updateAppRoute("patient");
-    setPortalPage("patient");
-    setShowLanding(false);
-  }
-
-  function openAdminDashboard() {
-    updateAppRoute("admin");
-    setPortalPage("admin");
-    setShowLanding(false);
+  function returnHome() {
+    handleDisableMic();
+    stopSpeech();
+    navigateTo("landing");
   }
 
   function openDemoWorkspace() {
     runDemoOnWorkspaceOpenRef.current = true;
-    updateAppRoute(null);
-    setPortalPage(null);
-    setShowLanding(false);
+    navigateTo("care");
     void handleRunDemo();
   }
 
-  function resumeFamilySession(session: ResumedSession) {
-    updateAppRoute("care");
-    setPortalPage(null);
-    setSessionId(session.session_id);
-    setMessages([{ role: "assistant", content: session.greeting }]);
-    setMatches([]);
-    setCareRecommendation(undefined);
-    setCompletionPercent(0);
-    setMissingFields(ALL_REQUIRED_FIELDS);
-    setReferralStatus(null);
-    setReferralReferenceId(null);
-    setSelectedProviderId(null);
-    setContactVerified(false);
-    setVerificationSent(false);
-    setVerificationCode("");
-    setShareConsent(false);
-    setSaveProfileForFuture(false);
-    setSavedProfileExpiry(null);
-    setShowLanding(false);
-    setLoading(true);
-    setError(null);
-    void refreshSession(session.session_id)
-      .catch((cause) => {
-        setError(cause instanceof Error ? cause.message : "Unable to load the resumed profile");
-      })
-      .finally(() => setLoading(false));
-  }
-
-  function returnHome() {
-    handleDisableMic();
-    stopSpeech();
-    updateAppRoute(null);
-    setPortalPage(null);
-    setShowLanding(true);
-  }
-
-  function updateAppRoute(route: PortalPage) {
-    const url = new URL(window.location.href);
-    url.searchParams.delete("portal");
-    url.searchParams.delete("workspace");
-    if (route === "provider" || route === "staff" || route === "patient" || route === "admin") {
-      url.searchParams.set("portal", route);
-    } else if (route === "care") {
-      url.searchParams.set("workspace", route);
-    }
-    window.history.replaceState(
-      window.history.state,
-      "",
-      `${url.pathname}${url.search}${url.hash}`,
-    );
-  }
-
-  if (["/privacy", "/terms", "/contact"].includes(window.location.pathname)) {
+  if (route === "legal") {
     return (
       <Suspense fallback={<p role="status">Loading page…</p>}>
         <LegalPages />
@@ -893,15 +623,15 @@ function App() {
     );
   }
 
-  if (portalPage === "provider") {
+  if (route === "provider") {
     return (
       <Suspense fallback={<p role="status">Loading provider dashboard…</p>}>
-        <ProviderOnboardingPage onBack={returnHome} />
+        <ProviderDashboardPage onBack={returnHome} />
       </Suspense>
     );
   }
 
-  if (portalPage === "staff") {
+  if (route === "staff") {
     return (
       <Suspense fallback={<p role="status">Loading staff dashboard…</p>}>
         <StaffPortalPage onBack={returnHome} />
@@ -909,15 +639,7 @@ function App() {
     );
   }
 
-  if (portalPage === "patient") {
-    return (
-      <Suspense fallback={<p role="status">Loading patient dashboard…</p>}>
-        <PatientDashboardPage onBack={returnHome} />
-      </Suspense>
-    );
-  }
-
-  if (portalPage === "admin") {
+  if (route === "admin") {
     return (
       <Suspense fallback={<p role="status">Loading admin dashboard…</p>}>
         <AdminDashboardPage onBack={returnHome} />
@@ -925,33 +647,48 @@ function App() {
     );
   }
 
-  if (showLanding) {
+  if (route === "track") {
+    return (
+      <Suspense fallback={<p role="status">Loading tracking page…</p>}>
+        <TrackRequestPage
+          initialCode={initialTrackingCode}
+          onBack={returnHome}
+          onStartCare={() => navigateTo("care")}
+        />
+      </Suspense>
+    );
+  }
+
+  if (route === "landing") {
     return (
       <LandingPage
-        onStartCare={openCareWorkspace}
-        onRunDemo={openDemoWorkspace}
-        onProviderApply={openProviderPortal}
-        onStaffPortal={openStaffPortal}
-        onPatientDashboard={openPatientDashboard}
-        onAdminDashboard={openAdminDashboard}
-        onPatientAuthentication={(signUp) => void handlePatientAuthentication(signUp)}
-        onResumeSession={resumeFamilySession}
-        allowProfileResume={!publicDemo}
+        onStartCare={() => navigateTo("care")}
+        onTrackRequest={() => navigateTo("track")}
+        onRunDemo={publicDemo ? openDemoWorkspace : undefined}
+        publicDemo={publicDemo}
+        onProviderApply={() => navigateTo("provider")}
+        onStaffPortal={() => navigateTo("staff")}
+        onAdminDashboard={() => navigateTo("admin")}
+        onLogin={() => void auth.login()}
+        onProviderSignup={() =>
+          void auth.login({ role: "provider_applicant", screenHint: "signup" })
+        }
         showStaffPortal={
           auth.permissions.includes("read:operator") ||
           auth.permissions.includes("manage:providers") ||
           auth.permissions.includes("manage:referrals")
         }
-        showPatientDashboard={auth.roles.includes("patient")}
         showProviderDashboard={
           auth.roles.includes("provider_applicant") || auth.roles.includes("provider")
         }
-        showAdminDashboard={auth.permissions.includes("view:admin_dashboard")}
+        showAdminDashboard={
+          auth.permissions.includes("view:admin_dashboard") || auth.roles.includes("admin")
+        }
         showSignOut={auth.authenticated}
         authLoading={auth.loading}
         accountError={auth.accountError}
         userName={auth.userName}
-        onLogout={auth.logout}
+        onLogout={() => void auth.logout()}
       />
     );
   }
@@ -962,12 +699,23 @@ function App() {
         <button type="button" onClick={returnHome}>
           <span aria-hidden="true">←</span> Back to Home
         </button>
-        <span>ZENKAI <i /> CARE NAVIGATOR</span>
+        <span>
+          ZENKAI <i /> CARE NAVIGATOR
+        </span>
+        <button
+          type="button"
+          className="ghost-button"
+          onClick={() => navigateTo("track", { trackingCode: referralTrackingCode })}
+        >
+          Track request
+        </button>
         <NotificationBell />
         {auth.authenticated ? (
           <div className="workspace-account">
             <span>{auth.userName}</span>
-            <button type="button" onClick={auth.logout}>Sign out</button>
+            <button type="button" onClick={() => void auth.logout()}>
+              Sign out
+            </button>
           </div>
         ) : null}
       </div>
@@ -981,12 +729,12 @@ function App() {
               <p className="brand-eyebrow">Elder-care navigation · India</p>
               <h1 className="brand-title">Zenkai</h1>
               <p className="brand-lead">
-                A compassionate guide for Indian families exploring elder-care options — by text or voice.
+                A compassionate guide for Indian families exploring elder-care options — by text or
+                voice.
               </p>
               {!publicDemo && contactPhoneConfigured() ? (
                 <p className="contact-phone">
-                  Call Zenkai{" "}
-                  <a href={contactPhoneTelUri()}>{contactPhoneDisplay()}</a>
+                  Call Zenkai <a href={contactPhoneTelUri()}>{contactPhoneDisplay()}</a>
                 </p>
               ) : null}
             </div>
@@ -1031,15 +779,17 @@ function App() {
                   {micEnabled ? "Mic on" : "Mic"}
                 </button>
               ) : null}
-              <button
-                type="button"
-                className="header-pill header-pill-primary"
-                title="Replay the Pune post-stroke demo scenario"
-                disabled={loading || demoRunning}
-                onClick={() => void handleRunDemo()}
-              >
-                {demoRunning ? "Demo…" : "Run demo"}
-              </button>
+              {publicDemo ? (
+                <button
+                  type="button"
+                  className="header-pill header-pill-primary"
+                  title="Replay the Pune post-stroke demo scenario"
+                  disabled={loading || demoRunning}
+                  onClick={() => void handleRunDemo()}
+                >
+                  {demoRunning ? "Demo…" : "Run demo"}
+                </button>
+              ) : null}
             </div>
           </div>
         </div>
@@ -1047,27 +797,19 @@ function App() {
 
       {publicDemo ? (
         <div className="demo-banner" role="note">
-          <strong>Demonstration only.</strong> Zenkai is a student project—not medical advice,
-          diagnosis, or emergency services. In an emergency call 112 (or 108 for an ambulance).
-          Providers shown are fictional sample data; please do not enter real personal or medical
-          information. Demo messages may be processed by the configured hosted AI provider.
-          Referrals and follow-up actions are <strong>simulated</strong>. Project
-          lineage and rights information is documented in ATTRIBUTION.md.
+          <strong>Simulated data:</strong> Evaluation mode is active. Providers shown are fictional
+          demo entries and referrals are simulated.
         </div>
       ) : null}
       {!publicDemo ? (
         <details className="privacy-disclosure">
           <summary>How Zenkai handles your information</summary>
           <p>
-            Care details are processed by Ollama on this private server and stored in the server's
-            PostgreSQL database. Authorized Zenkai staff may access the session to coordinate care. Sessions
-            without an open referral are deleted after the configured retention period; an open
-            referral is retained until it is closed. Twilio receives your mobile number and
-            verification code only for SMS phone verification, not your care history. After you
-            select a provider, verify your phone, and give explicit referral-sharing consent, you
-            can send the request to that provider's dashboard or ask a Zenkai care navigator to
-            coordinate it instead.
-            This service is not emergency care; call 112 or 108 in an emergency.
+            Care details are processed with your consent to match verified care agencies. After you
+            choose a provider and confirm referral consent, your request goes directly to that
+            provider&apos;s live dashboard and you receive a tracking code to check status updates
+            anytime without creating an account. This service is not emergency care; call 112 or 108
+            in an emergency.
           </p>
         </details>
       ) : null}
@@ -1080,7 +822,11 @@ function App() {
                 <span>{message.role === "assistant" ? "Zenkai" : "Caller"}</span>
                 <p>{message.content}</p>
                 {message.role === "assistant" && message.content && voiceEnabled ? (
-                  <button type="button" className="ghost-button" onClick={() => speak(message.content)}>
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    onClick={() => speak(message.content)}
+                  >
                     Replay
                   </button>
                 ) : null}
@@ -1141,8 +887,7 @@ function App() {
             <h2>Intake checklist</h2>
             <ul className="intake-checklist">
               {REQUIRED_INTAKE_FIELDS.map((field) => {
-                const complete =
-                  completionPercent > 0 ? !missingFields.includes(field) : false;
+                const complete = completionPercent > 0 ? !missingFields.includes(field) : false;
                 return (
                   <li key={field} className={complete ? "complete" : "pending"}>
                     <span>{complete ? "✓" : "○"}</span>
@@ -1184,10 +929,12 @@ function App() {
                       </span>
                     </div>
                     <p className="provider-location">
-                      {match.provider_type.replaceAll("_", " ")} · {match.city}, {match.state} {match.postal_code}
+                      {match.provider_type.replaceAll("_", " ")} · {match.city}, {match.state}{" "}
+                      {match.postal_code}
                     </p>
                     <p className="provider-pricing">
-                      ₹{match.monthly_min.toLocaleString("en-IN")}–₹{match.monthly_max.toLocaleString("en-IN")} / month
+                      ₹{match.monthly_min.toLocaleString("en-IN")}–₹
+                      {match.monthly_max.toLocaleString("en-IN")} / month
                     </p>
                     <p className="provider-languages">Languages: {match.languages.join(", ")}</p>
                     <ul>
@@ -1214,7 +961,9 @@ function App() {
                       disabled={loading || Boolean(referralStatus)}
                       onClick={() => void handleSelectProvider(match.provider_id)}
                     >
-                      {selectedProviderId === match.provider_id ? "Selected" : "Choose this provider"}
+                      {selectedProviderId === match.provider_id
+                        ? "Selected"
+                        : "Choose this provider"}
                     </button>
                   </article>
                 ))}
@@ -1233,80 +982,6 @@ function App() {
             </section>
           ) : null}
 
-          {matches.length > 0 && !publicDemo ? (
-            <section className="info-card saved-profile-card">
-              <h2>Save your care profile?</h2>
-              {savedProfileExpiry ? (
-                <p className="verified-hint">
-                  Saved until {new Date(savedProfileExpiry).toLocaleDateString("en-IN")}. You can
-                  delete it later after phone verification.
-                </p>
-              ) : (
-                <>
-                  <label className="share-consent">
-                    <input
-                      type="checkbox"
-                      checked={saveProfileForFuture}
-                      onChange={(event) => setSaveProfileForFuture(event.target.checked)}
-                    />
-                    <span>
-                      Optional: securely save the matching details for 90 days so I can resume next
-                      time. Saving again replaces the previous saved profile for this number. This
-                      does not authorize provider sharing.
-                    </span>
-                  </label>
-                  {saveProfileForFuture && !contactVerified && (
-                    !selectedProviderId
-                    || (referralStatus && referralStatus !== "awaiting_confirmation")
-                  ) ? (
-                    <div className="contact-verification">
-                      <h3>Verify your mobile number to save</h3>
-                      {!verificationSent ? (
-                        <button
-                          type="button"
-                          disabled={loading}
-                          onClick={() => void handleSendVerificationCode()}
-                        >
-                          Send SMS verification code
-                        </button>
-                      ) : (
-                        <>
-                          <label>
-                            SMS verification code
-                            <input
-                              aria-label="SMS verification code"
-                              inputMode="numeric"
-                              autoComplete="one-time-code"
-                              maxLength={10}
-                              value={verificationCode}
-                              onChange={(event) => setVerificationCode(event.target.value)}
-                            />
-                          </label>
-                          <button
-                            type="button"
-                            disabled={loading || !verificationCode.trim()}
-                            onClick={() => void handleVerifyContact()}
-                          >
-                            Verify number
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  ) : null}
-                  {saveProfileForFuture ? (
-                    <button
-                      type="button"
-                      disabled={loading || !contactVerified}
-                      onClick={() => void handleSaveFamilyProfile()}
-                    >
-                      Save profile for 90 days
-                    </button>
-                  ) : null}
-                </>
-              )}
-            </section>
-          ) : null}
-
           {selectedProviderId && (!referralStatus || referralStatus === "awaiting_confirmation") ? (
             <section className="info-card referral-consent-card">
               <p className="portal-kicker">YOUR CHOICE · YOUR CONSENT</p>
@@ -1314,13 +989,17 @@ function App() {
               <p>
                 {publicDemo
                   ? "Demo only: recording this choice does not contact real staff or a provider."
-                  : "Your request goes to the selected provider's dashboard only after you confirm below. You can instead ask the Zenkai care team to coordinate it."}
+                  : "Your request goes to the selected provider's dashboard after you confirm consent below, and you will receive a tracking code."}
               </p>
-              {!contactVerified && (requirePhoneVerification || saveProfileForFuture) ? (
+              {!contactVerified && requirePhoneVerification ? (
                 <div className="contact-verification">
                   <h3>Verify your contact number</h3>
                   {!verificationSent ? (
-                    <button type="button" disabled={loading} onClick={() => void handleSendVerificationCode()}>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void handleSendVerificationCode()}
+                    >
                       Send SMS verification code
                     </button>
                   ) : (
@@ -1348,42 +1027,6 @@ function App() {
                 </div>
               ) : null}
               {contactVerified ? <p className="verified-hint">✓ Contact number verified</p> : null}
-              {(requireFamilyAuth || (selectedProviderId && matches.find((m) => m.provider_id === selectedProviderId)?.verification_status === "verified" && !publicDemo)) && !auth.authenticated ? (
-                <div className="contact-verification">
-                  <h3>Sign in to submit this request</h3>
-                  <p>
-                    Your request will be associated with your Zenkai account so you can access or
-                    withdraw it later and send it directly to the verified provider&apos;s dashboard.
-                  </p>
-                  {auth.loading ? (
-                    <p role="status">Checking your secure sign-in session…</p>
-                  ) : auth.configured ? (
-                    <div className="contact-verification-actions">
-                      <button
-                        type="button"
-                        disabled={loading}
-                        onClick={() => void handleFamilySignIn()}
-                      >
-                        Log in securely
-                      </button>
-                      <button
-                        type="button"
-                        disabled={loading}
-                        onClick={() => void handlePatientAuthentication(true)}
-                      >
-                        Create patient account
-                      </button>
-                    </div>
-                  ) : (
-                    <p>Authentication is not configured. You can continue exploring, but cannot submit a request.</p>
-                  )}
-                </div>
-              ) : null}
-              {!requirePhoneVerification && !publicDemo ? (
-                <p className="local-verification-note">
-                  Local development only: phone verification is enforced in production.
-                </p>
-              ) : null}
               <label className="share-consent">
                 <input
                   type="checkbox"
@@ -1399,11 +1042,9 @@ function App() {
                 <button
                   type="button"
                   disabled={
-                    loading
-                    || !shareConsent
-                    || (requirePhoneVerification && !contactVerified)
-                    || (saveProfileForFuture && !contactVerified)
-                    || (requireFamilyAuth && !auth.authenticated)
+                    loading ||
+                    !shareConsent ||
+                    (requirePhoneVerification && !contactVerified)
                   }
                   onClick={() => void handleConfirmReferral(true)}
                 >
@@ -1414,10 +1055,9 @@ function App() {
                     type="button"
                     className="secondary"
                     disabled={
-                      loading
-                      || !shareConsent
-                      || (requirePhoneVerification && !contactVerified)
-                      || (requireFamilyAuth && !auth.authenticated)
+                      loading ||
+                      !shareConsent ||
+                      (requirePhoneVerification && !contactVerified)
                     }
                     onClick={() => void handleConfirmReferral(false)}
                   >
@@ -1431,6 +1071,11 @@ function App() {
           {referralStatus && referralStatus !== "awaiting_confirmation" ? (
             <section className="info-card success">
               <h2>{simulatedReferral ? "Simulated referral" : "Referral request received"}</h2>
+              {referralTrackingCode ? (
+                <p>
+                  <strong>Tracking code:</strong> <code>{referralTrackingCode}</code>
+                </p>
+              ) : null}
               {referralReferenceId ? (
                 <p>
                   <strong>{simulatedReferral ? "Simulation reference" : "Request reference"}:</strong>{" "}
@@ -1445,63 +1090,35 @@ function App() {
               ) : (
                 <p>
                   {referralStatus === "pending_operator_review"
-                    ? "A Zenkai care navigator will review your consented request and coordinate with the selected provider. You will be notified once a provider is assigned."
+                    ? "A Zenkai care navigator will review your consented request and coordinate with the selected provider."
                     : `Current status: ${referralStatus.replaceAll("_", " ")}.`}
                 </p>
               )}
-              {referralStatus === "mock_complete" && !publicDemo ? (
-                <p>
-                  Referral request has been recorded. A care navigator will review and coordinate
-                  with a provider.
-                </p>
-              ) : null}
-              {!publicDemo
-                && !["completed", "provider_declined", "cancelled", "mock_complete"].includes(referralStatus) ? (
+              <div className="composer-actions">
+                {referralTrackingCode ? (
                   <button
                     type="button"
+                    onClick={() =>
+                      navigateTo("track", { trackingCode: referralTrackingCode })
+                    }
+                  >
+                    Track this request
+                  </button>
+                ) : null}
+                {!publicDemo &&
+                !["completed", "provider_declined", "cancelled", "mock_complete"].includes(
+                  referralStatus,
+                ) ? (
+                  <button
+                    type="button"
+                    className="secondary"
                     disabled={loading}
                     onClick={() => void handleRefreshReferralStatus()}
                   >
                     Refresh referral status
                   </button>
                 ) : null}
-            </section>
-          ) : null}
-          {auth.authenticated && !publicDemo ? (
-            <section className="info-card">
-              <div className="portal-card-heading">
-                <h2>My care requests</h2>
-                <button
-                  type="button"
-                  disabled={familyRequestsLoading}
-                  onClick={() => void handleRefreshFamilyRequests()}
-                >
-                  Refresh
-                </button>
               </div>
-              {familyRequestsLoading && familyRequests.length === 0 ? (
-                <p role="status">Loading your requests…</p>
-              ) : null}
-              {familyRequests.length === 0 && !familyRequestsLoading ? (
-                <p>No account-owned care requests yet.</p>
-              ) : null}
-              {familyRequests.map((request) => (
-                <article className="review-card family-request-row" key={request.reference_id}>
-                  <p><strong>Reference:</strong> {request.reference_id}</p>
-                  <p><strong>Provider:</strong> {request.provider_name || "Unavailable"}</p>
-                  <p><strong>Status:</strong> {request.status.replaceAll("_", " ")}</p>
-                  {["pending_operator_review", "contacted_provider", "provider_assigned"].includes(request.status) ? (
-                    <button
-                      type="button"
-                      disabled={familyRequestsLoading}
-                      onClick={() => void handleWithdrawFamilyRequest(request)}
-                    >
-                      Withdraw request
-                    </button>
-                  ) : null}
-                </article>
-              ))}
-              {familyRequestsError ? <p role="alert">{familyRequestsError}</p> : null}
             </section>
           ) : null}
         </aside>

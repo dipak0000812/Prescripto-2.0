@@ -189,7 +189,9 @@ def runtime_config() -> Response:
     )
 
 
-_SPA_FALLBACK_ROUTES = frozenset({"privacy", "terms", "contact"})
+_SPA_FALLBACK_ROUTES = frozenset(
+    {"care", "track", "provider", "staff", "admin", "privacy", "terms", "contact"}
+)
 
 
 def _apply_no_store_headers(response: Response) -> Response:

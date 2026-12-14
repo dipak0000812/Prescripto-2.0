@@ -2,8 +2,8 @@ import { getRuntimeConfig } from "./runtimeConfig";
 
 const API_BASE =
   getRuntimeConfig().apiBaseUrl ??
-  import.meta.env.VITE_API_BASE_URL ??
-  (import.meta.env.DEV ? "http://127.0.0.1:8001" : "");
+  (typeof import.meta.env !== "undefined" ? import.meta.env.VITE_API_BASE_URL : undefined) ??
+  (typeof import.meta.env !== "undefined" && import.meta.env.DEV ? "http://127.0.0.1:8001" : "");
 
 export type IntakeRecord = Record<string, unknown> & {
   consent?: {
@@ -51,6 +51,7 @@ export type SessionDetail = {
   };
   referral?: {
     reference_id: string;
+    tracking_code?: string | null;
     provider_id: string;
     status: string;
   };
@@ -117,8 +118,12 @@ export type ProviderApplication = {
   profile: ProviderApplicationSubmission["profile"];
   status: string;
   review_notes: string | null;
+  rejection_reason?: string | null;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
   provider_id: string | null;
   created_at: string;
+  updated_at?: string | null;
 };
 
 export type ProviderListing = {
@@ -138,10 +143,12 @@ export type ProviderListing = {
 
 export type ReferralQueueItem = {
   referral_id: string;
+  tracking_code?: string | null;
   session_id: string;
   status: string;
   submitted_at: string;
   updated_at: string;
+  responded_at?: string | null;
   contact_verified: boolean;
   provider: {
     id: string;
@@ -180,10 +187,17 @@ export type ReferralProviderOption = {
 
 export type ProviderReferralItem = {
   referral_id: string;
+  tracking_code?: string | null;
   status: string;
   submitted_at: string;
   updated_at: string;
-  family: { name: string | null; phone: string | null; relationship: string | null };
+  responded_at?: string | null;
+  family: {
+    name: string | null;
+    phone: string | null;
+    email?: string | null;
+    relationship: string | null;
+  };
   care_summary: {
     recipient_age: number | null;
     city: string | null;
@@ -197,30 +211,12 @@ export type ProviderReferralItem = {
   response: string | null;
 };
 
-export type FamilyCareRequestItem = {
-  reference_id: string;
-  provider_id: string;
-  provider_name: string | null;
-  status: string;
-  submitted_at: string;
-  updated_at: string;
-};
-
 export type AccountSummary = {
   subject: string;
   email: string | null;
   name: string | null;
   roles: string[];
   permissions: string[];
-};
-
-export type PatientProfile = {
-  display_name: string;
-  phone: string | null;
-  relationship_to_recipient: string | null;
-  city: string | null;
-  state: string | null;
-  postal_code: string | null;
 };
 
 export type InAppNotification = {
@@ -237,11 +233,33 @@ export type AdminDashboard = {
   total_users: number;
   patients: number;
   providers: number;
+  provider_counts: {
+    verified: number;
+    active: number;
+    inactive: number;
+    demo: number;
+    total: number;
+  };
   applications: Record<string, number>;
   referrals: Record<string, number>;
+  new_providers_7d: number;
+  new_providers_30d: number;
+  new_referrals_7d: number;
+  new_referrals_30d: number;
   acceptance_rate: number;
   signups_by_day: { day: string; count: number }[];
   referrals_by_day: { day: string; count: number }[];
+};
+
+export type AdminAnalytics = {
+  days: number;
+  from_date: string;
+  to_date: string;
+  provider_signups: { day: string; count: number }[];
+  applications_submitted: { day: string; count: number }[];
+  referrals_created: { day: string; count: number }[];
+  referrals_accepted: { day: string; count: number }[];
+  referrals_rejected: { day: string; count: number }[];
 };
 
 export type AdminUser = {
@@ -249,38 +267,34 @@ export type AdminUser = {
   email: string | null;
   name: string | null;
   role: string;
+  roles?: string[];
+  is_active?: boolean;
   created_at: string;
 };
 
-export type UserProviderRequestRequest = {
-  provider_id: string;
-  share_consent: boolean;
-  contact_verified: boolean;
+export type PaginatedResponse<T> = {
+  items: T[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
 };
 
-export type UserProviderRequestResponse = {
-  reference_id: string;
-  provider_id: string;
-  provider_name: string | null;
+export type RequestTrackingStatus = {
+  tracking_code: string;
   status: string;
+  raw_status: string;
+  provider_name: string | null;
   submitted_at: string;
-  contact_verified: boolean;
+  updated_at: string;
+  responded_at: string | null;
+  timeline: { status: string; timestamp: string }[];
 };
 
-export type SavedFamilyProfileSummary = {
-  profile_id: string;
-  recipient_age: number | null;
-  city: string | null;
-  postal_code: string | null;
-  care_types: string[];
-  saved_at: string;
-  expires_at: string;
-};
-
-export type ResumedSession = {
-  session_id: string;
-  state: string;
-  greeting: string;
+export type LiveEvent = {
+  type: string;
+  timestamp: string;
+  data: Record<string, unknown>;
 };
 
 export const COOKIE_AUTH_TOKEN = "__cookie_session__";
@@ -337,7 +351,7 @@ export async function authSignup(payload: {
   email: string;
   password: string;
   full_name: string;
-  role: "patient" | "provider_applicant";
+  role: "provider_applicant";
 }): Promise<AuthTokenResponse> {
   const response = await fetch(`${API_BASE}/auth/signup`, {
     method: "POST",
@@ -438,29 +452,59 @@ export async function syncAccount(
   return response.json();
 }
 
-export async function getPatientProfile(
+async function consumeSseStream(
+  path: string,
   getAccessToken: GetAccessToken,
-): Promise<PatientProfile | null> {
-  const response = await authorizedFetch("/account/patient-profile", getAccessToken);
-  if (!response.ok) {
-    throw new Error(await apiErrorMessage(response, "Unable to load your patient profile"));
-  }
-  return response.json();
-}
-
-export async function savePatientProfile(
-  profile: PatientProfile,
-  getAccessToken: GetAccessToken,
-): Promise<PatientProfile> {
-  const response = await authorizedFetch("/account/patient-profile", getAccessToken, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(profile),
+  onMessage: (eventType: string, data: string) => void,
+  signal: AbortSignal,
+  onConnected?: () => void,
+): Promise<void> {
+  const response = await authorizedFetch(path, getAccessToken, {
+    signal,
+    headers: { Accept: "text/event-stream" },
   });
   if (!response.ok) {
-    throw new Error(await apiErrorMessage(response, "Unable to save your patient profile"));
+    throw new Error(await apiErrorMessage(response, "Unable to connect to live updates"));
   }
-  return response.json();
+  if (!response.body) {
+    throw new Error("Live event streaming is not supported in this browser");
+  }
+  onConnected?.();
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        return;
+      }
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let eventEnd = buffer.indexOf("\n\n");
+      while (eventEnd >= 0) {
+        const block = buffer.slice(0, eventEnd);
+        buffer = buffer.slice(eventEnd + 2);
+        const eventType =
+          block
+            .split("\n")
+            .find((line) => line.startsWith("event:"))
+            ?.slice("event:".length)
+            .trim() ?? "message";
+        const data = block
+          .split("\n")
+          .find((line) => line.startsWith("data:"))
+          ?.slice("data:".length)
+          .trim();
+        if (data) {
+          onMessage(eventType, data);
+        }
+        eventEnd = buffer.indexOf("\n\n");
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 export async function getNotifications(
@@ -478,55 +522,41 @@ export async function streamNotifications(
   onNotification: (notification: InAppNotification) => void,
   signal: AbortSignal,
 ): Promise<void> {
-  const response = await authorizedFetch(
+  await consumeSseStream(
     "/notifications/stream",
     getAccessToken,
-    { signal, headers: { Accept: "text/event-stream" } },
-  );
-  if (!response.ok) {
-    throw new Error(await apiErrorMessage(response, "Unable to connect to notifications"));
-  }
-  if (!response.body) {
-    throw new Error("The notification stream is not available in this browser");
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
+    (eventType, data) => {
+      if (eventType !== "notification") {
         return;
       }
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
-      let eventEnd = buffer.indexOf("\n\n");
-      while (eventEnd >= 0) {
-        const block = buffer.slice(0, eventEnd);
-        buffer = buffer.slice(eventEnd + 2);
-        const eventType = block
-          .split("\n")
-          .find((line) => line.startsWith("event:"))
-          ?.slice("event:".length)
-          .trim();
-        const data = block
-          .split("\n")
-          .find((line) => line.startsWith("data:"))
-          ?.slice("data:".length)
-          .trim();
-        if (eventType === "notification" && data) {
-          const parsed: unknown = JSON.parse(data);
-          if (!isInAppNotification(parsed)) {
-            throw new Error("The notification stream returned an invalid item");
-          }
-          onNotification(parsed);
-        }
-        eventEnd = buffer.indexOf("\n\n");
+      const parsed: unknown = JSON.parse(data);
+      if (!isInAppNotification(parsed)) {
+        throw new Error("The notification stream returned an invalid item");
       }
-    }
-  } finally {
-    reader.releaseLock();
-  }
+      onNotification(parsed);
+    },
+    signal,
+  );
+}
+
+export async function streamLiveEvents(
+  getAccessToken: GetAccessToken,
+  onEvent: (event: LiveEvent) => void,
+  signal: AbortSignal,
+  onConnected?: () => void,
+): Promise<void> {
+  await consumeSseStream(
+    "/events",
+    getAccessToken,
+    (_eventType, data) => {
+      const parsed = JSON.parse(data) as LiveEvent;
+      if (parsed && typeof parsed.type === "string") {
+        onEvent(parsed);
+      }
+    },
+    signal,
+    onConnected,
+  );
 }
 
 function isInAppNotification(value: unknown): value is InAppNotification {
@@ -571,14 +601,52 @@ export async function getAdminDashboard(
   return response.json();
 }
 
+export async function getAdminAnalytics(
+  getAccessToken: GetAccessToken,
+  days = 30,
+  fromDate = "",
+  toDate = "",
+): Promise<AdminAnalytics> {
+  const params = new URLSearchParams({ days: String(days) });
+  if (fromDate) {
+    params.set("from", fromDate);
+  }
+  if (toDate) {
+    params.set("to", toDate);
+  }
+  const response = await authorizedFetch(`/admin/analytics?${params}`, getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load analytics series"));
+  }
+  return response.json();
+}
+
 export async function getAdminUsers(
-  role: "patient" | "provider" | "provider_applicant",
+  role: string,
   getAccessToken: GetAccessToken,
 ): Promise<AdminUser[]> {
   const query = new URLSearchParams({ role });
   const response = await authorizedFetch(`/admin/users?${query}`, getAccessToken);
   if (!response.ok) {
     throw new Error(await apiErrorMessage(response, "Unable to load user list"));
+  }
+  return response.json();
+}
+
+export async function getAdminUsersPage(
+  getAccessToken: GetAccessToken,
+  options: { role?: string; page?: number; page_size?: number } = {},
+): Promise<PaginatedResponse<AdminUser>> {
+  const query = new URLSearchParams({ page: String(options.page ?? 1) });
+  if (options.role && options.role !== "all") {
+    query.set("role", options.role);
+  }
+  if (options.page_size) {
+    query.set("page_size", String(options.page_size));
+  }
+  const response = await authorizedFetch(`/admin/users?${query}`, getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load users"));
   }
   return response.json();
 }
@@ -716,27 +784,38 @@ export async function getSession(sessionId: string): Promise<SessionDetail> {
   return response.json();
 }
 
-export async function getFamilyCareRequests(
-  getAccessToken: GetAccessToken,
-): Promise<FamilyCareRequestItem[]> {
-  const response = await authorizedFetch("/family/requests", getAccessToken);
+export async function confirmReferral(
+  sessionId: string,
+  shareConsent: boolean,
+  getAccessToken?: GetAccessToken,
+  allowAnonymous = true,
+  sendDirectly = false,
+): Promise<{ status: string; reference_id: string; tracking_code?: string | null }> {
+  const response = await authorizedFetch(
+    `/sessions/${sessionId}/confirm-referral`,
+    getAccessToken,
+    {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        share_consent: shareConsent,
+        send_directly: sendDirectly,
+      }),
+    },
+    { allowAnonymous },
+  );
   if (!response.ok) {
-    throw new Error(await apiErrorMessage(response, "Unable to load your care requests"));
+    throw new Error(await apiErrorMessage(response, "Failed to confirm referral"));
   }
   return response.json();
 }
 
-export async function withdrawFamilyCareRequest(
-  referenceId: string,
-  getAccessToken: GetAccessToken,
-): Promise<FamilyCareRequestItem> {
-  const response = await authorizedFetch(
-    `/family/requests/${referenceId}/withdraw`,
-    getAccessToken,
-    { method: "POST" },
-  );
+export async function getRequestStatus(code: string): Promise<RequestTrackingStatus> {
+  const query = new URLSearchParams({ code: code.trim().toUpperCase() });
+  const response = await fetch(`${API_BASE}/requests/status?${query}`);
   if (!response.ok) {
-    throw new Error(await apiErrorMessage(response, "Unable to withdraw this care request"));
+    throw new Error(await apiErrorMessage(response, "Care request tracking code not found"));
   }
   return response.json();
 }
@@ -784,33 +863,6 @@ export async function selectProvider(sessionId: string, providerId: string): Pro
   }
 }
 
-export async function confirmReferral(
-  sessionId: string,
-  shareConsent: boolean,
-  getAccessToken?: GetAccessToken,
-  allowAnonymous = false,
-  sendDirectly = false,
-): Promise<{ status: string; reference_id: string }> {
-  const response = await authorizedFetch(
-    `/sessions/${sessionId}/confirm-referral`,
-    getAccessToken,
-    {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        share_consent: shareConsent,
-        send_directly: sendDirectly,
-      }),
-    },
-    { allowAnonymous },
-  );
-  if (!response.ok) {
-    throw new Error(await apiErrorMessage(response, "Failed to confirm referral"));
-  }
-  return response.json();
-}
-
 export async function startContactVerification(sessionId: string): Promise<{
   sent: boolean;
   verified: boolean;
@@ -845,106 +897,11 @@ export async function checkContactVerification(
   return response.json();
 }
 
-export async function saveFamilyProfile(sessionId: string): Promise<{ expires_at: string }> {
-  const response = await fetch(`${API_BASE}/sessions/${sessionId}/saved-profile`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ save_for_future: true }),
-  });
-  if (!response.ok) {
-    throw new Error(await apiErrorMessage(response, "Unable to save this care profile"));
-  }
-  return response.json();
-}
-
-export async function startFamilyProfileResume(
-  phone: string,
-): Promise<{ message: string }> {
-  const response = await fetch(`${API_BASE}/family-profiles/resume/start`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ phone }),
-  });
-  if (!response.ok) {
-    throw new Error(await apiErrorMessage(response, "Unable to request a verification code"));
-  }
-  return response.json();
-}
-
-export async function verifyFamilyProfileResume(
-  phone: string,
-  code: string,
-): Promise<{
-  verified: boolean;
-  attempts_remaining?: number;
-  profiles: SavedFamilyProfileSummary[];
-  resume_token: string | null;
-}> {
-  const response = await fetch(`${API_BASE}/family-profiles/resume/verify`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ phone, code }),
-  });
-  if (!response.ok) {
-    throw new Error(await apiErrorMessage(response, "Unable to verify the phone number"));
-  }
-  return response.json();
-}
-
-export async function resumeFamilyProfile(
-  profileId: string,
-  resumeToken: string,
-): Promise<ResumedSession> {
-  const response = await fetch(`${API_BASE}/family-profiles/resume`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ profile_id: profileId, resume_token: resumeToken }),
-  });
-  if (!response.ok) {
-    throw new Error(await apiErrorMessage(response, "Unable to resume the saved profile"));
-  }
-  return response.json();
-}
-
-export async function deleteSavedFamilyProfiles(resumeToken: string): Promise<number> {
-  const response = await fetch(`${API_BASE}/family-profiles/delete`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ resume_token: resumeToken }),
-  });
-  if (!response.ok) {
-    throw new Error(await apiErrorMessage(response, "Unable to delete saved profiles"));
-  }
-  const result = (await response.json()) as { deleted: number };
-  return result.deleted;
-}
-
-export async function submitUserProviderRequest(
-  payload: UserProviderRequestRequest,
-  getAccessToken: GetAccessToken,
-): Promise<UserProviderRequestResponse> {
-  const response = await authorizedFetch(
-    "/family/requests/submit-to-provider",
-    getAccessToken,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    },
-  );
-  if (!response.ok) {
-    throw new Error(await apiErrorMessage(response, "Unable to submit provider request"));
-  }
-  return response.json();
-}
-
 export async function submitProviderApplication(
   application: ProviderApplicationSubmission,
   getAccessToken: GetAccessToken,
 ): Promise<ProviderApplication> {
-  const response = await authorizedFetch("/provider-applications", getAccessToken, {
+  const response = await authorizedFetch("/providers", getAccessToken, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(application),
@@ -958,7 +915,7 @@ export async function submitProviderApplication(
 export async function getMyProviderApplications(
   getAccessToken: GetAccessToken,
 ): Promise<ProviderApplication[]> {
-  const response = await authorizedFetch("/provider-applications/mine", getAccessToken);
+  const response = await authorizedFetch("/providers/mine", getAccessToken);
   if (!response.ok) {
     throw new Error(await apiErrorMessage(response, "Unable to load your applications"));
   }
@@ -976,6 +933,41 @@ export async function getAdminProviderApplications(
   );
   if (!response.ok) {
     throw new Error(await apiErrorMessage(response, "Unable to load provider applications"));
+  }
+  return response.json();
+}
+
+export async function getAdminProviderApplicationsPage(
+  getAccessToken: GetAccessToken,
+  options: { status?: string; q?: string; page?: number; page_size?: number } = {},
+): Promise<PaginatedResponse<ProviderApplication>> {
+  const query = new URLSearchParams({ page: String(options.page ?? 1) });
+  if (options.status && options.status !== "all") {
+    query.set("status", options.status);
+  }
+  if (options.q?.trim()) {
+    query.set("q", options.q.trim());
+  }
+  if (options.page_size) {
+    query.set("page_size", String(options.page_size));
+  }
+  const response = await authorizedFetch(`/admin/provider-applications?${query}`, getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load provider applications"));
+  }
+  return response.json();
+}
+
+export async function getAdminProviderApplicationDetail(
+  id: string,
+  getAccessToken: GetAccessToken,
+): Promise<ProviderApplication> {
+  const response = await authorizedFetch(
+    `/admin/provider-applications/${encodeURIComponent(id)}`,
+    getAccessToken,
+  );
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load application details"));
   }
   return response.json();
 }
@@ -1044,6 +1036,27 @@ export async function getAdminReferrals(
   getAccessToken: GetAccessToken,
 ): Promise<ReferralQueueItem[]> {
   const query = new URLSearchParams({ status });
+  const response = await authorizedFetch(`/admin/referrals?${query}`, getAccessToken);
+  if (!response.ok) {
+    throw new Error(await apiErrorMessage(response, "Unable to load referral queue"));
+  }
+  return response.json();
+}
+
+export async function getAdminReferralsPage(
+  getAccessToken: GetAccessToken,
+  options: { status?: string; provider_id?: string; page?: number; page_size?: number } = {},
+): Promise<PaginatedResponse<ReferralQueueItem>> {
+  const query = new URLSearchParams({ page: String(options.page ?? 1) });
+  if (options.status && options.status !== "all") {
+    query.set("status", options.status);
+  }
+  if (options.provider_id?.trim()) {
+    query.set("provider_id", options.provider_id.trim());
+  }
+  if (options.page_size) {
+    query.set("page_size", String(options.page_size));
+  }
   const response = await authorizedFetch(`/admin/referrals?${query}`, getAccessToken);
   if (!response.ok) {
     throw new Error(await apiErrorMessage(response, "Unable to load referral queue"));
@@ -1123,14 +1136,16 @@ export async function getProviderReferrals(
 
 export async function respondToProviderReferral(
   id: string,
-  status: "provider_accepted" | "provider_declined",
-  responseText: string,
+  decision: "accept" | "reject" | "provider_accepted" | "provider_declined",
+  noteText: string,
   getAccessToken: GetAccessToken,
 ): Promise<ProviderReferralItem> {
+  const normalizedDecision =
+    decision === "accept" || decision === "provider_accepted" ? "accept" : "reject";
   const response = await authorizedFetch(`/provider/referrals/${id}/respond`, getAccessToken, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ status, response: responseText }),
+    body: JSON.stringify({ decision: normalizedDecision, note: noteText }),
   });
   if (!response.ok) {
     throw new Error(await apiErrorMessage(response, "Unable to respond to referral"));

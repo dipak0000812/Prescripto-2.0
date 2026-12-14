@@ -12,6 +12,7 @@ export type AuthSession = {
   accountLoading: boolean;
   accountError: string | null;
   getAccessToken: GetAccessToken;
+  refreshSession: () => Promise<void>;
   login: (options?: AuthLoginOptions) => Promise<void>;
   signup: (options?: AuthSignupOptions) => Promise<void>;
   logout: () => void;
@@ -20,7 +21,7 @@ export type AuthSession = {
 export type AuthLoginOptions = {
   email?: string;
   password?: string;
-  role?: "patient" | "provider_applicant";
+  role?: "provider_applicant";
   screenHint?: "signup";
   forcePrompt?: boolean;
   returnTo?: string;
@@ -30,11 +31,12 @@ export type AuthSignupOptions = {
   email: string;
   password: string;
   full_name: string;
-  role: "patient" | "provider_applicant";
+  role: "provider_applicant";
   returnTo?: string;
 };
 
 const noAccessToken: GetAccessToken = async () => null;
+const noopAsync = async () => {};
 
 export const unconfiguredAuthSession: AuthSession = {
   configured: false,
@@ -46,9 +48,10 @@ export const unconfiguredAuthSession: AuthSession = {
   accountLoading: false,
   accountError: null,
   getAccessToken: noAccessToken,
-  login: async () => undefined,
-  signup: async () => undefined,
-  logout: () => undefined,
+  refreshSession: noopAsync,
+  login: noopAsync,
+  signup: noopAsync,
+  logout: () => {},
 };
 
 export const AuthContext = createContext<AuthSession>(unconfiguredAuthSession);

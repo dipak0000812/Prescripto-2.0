@@ -1,25 +1,17 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import {
-  deleteSavedFamilyProfiles,
-  resumeFamilyProfile,
-  startFamilyProfileResume,
-  verifyFamilyProfileResume,
-} from "./api";
-import type { ResumedSession, SavedFamilyProfileSummary } from "./api";
 import "./LandingPage.css";
 
-type LandingPageProps = {
+export type LandingPageProps = {
   onStartCare: () => void;
-  onRunDemo: () => void;
+  onTrackRequest: () => void;
+  onRunDemo?: () => void;
+  publicDemo: boolean;
   onProviderApply: () => void;
   onStaffPortal: () => void;
-  onPatientDashboard: () => void;
   onAdminDashboard: () => void;
-  onPatientAuthentication: (signUp: boolean) => void;
-  onResumeSession: (session: ResumedSession) => void;
-  allowProfileResume: boolean;
+  onLogin: () => void;
+  onProviderSignup: () => void;
   showStaffPortal: boolean;
-  showPatientDashboard: boolean;
   showProviderDashboard: boolean;
   showAdminDashboard: boolean;
   showSignOut: boolean;
@@ -56,7 +48,7 @@ const challenges = [
   },
 ];
 
-const steps = [
+const getSteps = (publicDemo: boolean) => [
   {
     title: "Speak or Type Naturally",
     description:
@@ -64,20 +56,22 @@ const steps = [
     color: "#2563eb",
   },
   {
-    title: "Care guidance & sample matching",
-    description:
-      "The app suggests a care category and ranks sample providers using care needs, location, budget, and preferences.",
+    title: publicDemo ? "Care guidance & sample matching" : "Care guidance & verified matching",
+    description: publicDemo
+      ? "The app suggests a care category and ranks sample providers using care needs, location, budget, and preferences."
+      : "The app suggests a care category and ranks verified providers using care needs, location, budget, and preferences.",
     color: "#8b5cf6",
   },
   {
     title: "Consent-led next steps",
-    description:
-      "The public demo records a simulation. In configured production, a consented request goes to Zenkai staff for manual coordination.",
+    description: publicDemo
+      ? "Evaluation mode records a simulated request. In live deployments, a consented request receives a tracking code for live provider updates."
+      : "Submit with explicit consent without creating a patient login, receive a tracking code, and follow provider responses anytime.",
     color: "#f97316",
   },
 ];
 
-const innovations = [
+const getInnovations = (publicDemo: boolean) => [
   {
     title: "Conversational Intake Agent",
     description: "A guided conversation collects care and contact details step by step.",
@@ -92,26 +86,31 @@ const innovations = [
   },
   {
     title: "Consent and data controls",
-    description: "Data processing depends on deployment settings; provider sharing requires a separate confirmation.",
-    tag: "Review deployment privacy",
+    description:
+      "Data processing depends on deployment settings; provider sharing requires explicit confirmation.",
+    tag: "Privacy-first consent",
     color: "amber",
   },
   {
     title: "PIN-code and language matching",
-    description: "Location and language preferences contribute to deterministic ranking of available listings.",
+    description:
+      "Location and language preferences contribute to deterministic ranking of available listings.",
     tag: "Rule-based matching",
     color: "emerald",
   },
   {
     title: "Transparent ₹ Budgeting",
-    description: "Compare listed sample price ranges with the family's stated monthly budget.",
-    tag: "INR sample price ranges",
+    description: publicDemo
+      ? "Compare listed sample price ranges with the family's stated monthly budget."
+      : "Compare transparent monthly provider fee ranges with your family budget.",
+    tag: publicDemo ? "INR sample price ranges" : "INR pricing visibility",
     color: "blue",
   },
   {
-    title: "Consent-led provider contact",
-    description: "Send a consented request to an approved provider or ask Zenkai staff to coordinate.",
-    tag: "Patient chooses the handoff",
+    title: "Code-based Request Tracking",
+    description:
+      "Receive a unique tracking code after sending a request—check status updates without needing an account.",
+    tag: "Zero patient login required",
     color: "cyan",
   },
 ];
@@ -123,8 +122,8 @@ const toolkit = [
   "Indian PIN Code Validation",
   "Marathi / Hindi / English Care Tags",
   "Structured Referral Summary",
-  "Database-backed sessions with retention",
-  "Zero Login Friction",
+  "Verified Provider Directory",
+  "Public Request Tracking Codes",
 ];
 
 function Reveal({
@@ -141,7 +140,10 @@ function Reveal({
 
   useEffect(() => {
     const node = ref.current;
-    if (!node) return;
+    if (!node || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) {
@@ -182,18 +184,17 @@ function PlayIcon() {
   );
 }
 
-function LandingPage({
+export function LandingPage({
   onStartCare,
+  onTrackRequest,
   onRunDemo,
+  publicDemo,
   onProviderApply,
   onStaffPortal,
-  onPatientDashboard,
   onAdminDashboard,
-  onPatientAuthentication,
-  onResumeSession,
-  allowProfileResume,
+  onLogin,
+  onProviderSignup,
   showStaffPortal,
-  showPatientDashboard,
   showProviderDashboard,
   showAdminDashboard,
   showSignOut,
@@ -204,26 +205,8 @@ function LandingPage({
 }: LandingPageProps) {
   const [scrolled, setScrolled] = useState(false);
   const [previewTab, setPreviewTab] = useState("Intake");
-  const [resumeOpen, setResumeOpen] = useState(false);
-  const [resumePhone, setResumePhone] = useState("");
-  const [resumeCode, setResumeCode] = useState("");
-  const [resumeToken, setResumeToken] = useState<string | null>(null);
-  const [savedProfiles, setSavedProfiles] = useState<SavedFamilyProfileSummary[]>([]);
-  const [resumeMessage, setResumeMessage] = useState("");
-  const [resumeError, setResumeError] = useState<string | null>(null);
-  const [resumeLoading, setResumeLoading] = useState(false);
-  const [profileDeleted, setProfileDeleted] = useState(false);
-
-  function closeResumeDialog() {
-    setResumeOpen(false);
-    setResumePhone("");
-    setResumeCode("");
-    setResumeToken(null);
-    setSavedProfiles([]);
-    setResumeMessage("");
-    setResumeError(null);
-    setProfileDeleted(false);
-  }
+  const steps = getSteps(publicDemo);
+  const innovations = getInnovations(publicDemo);
 
   useEffect(() => {
     const updateScroll = () => setScrolled(window.scrollY > 12);
@@ -242,81 +225,6 @@ function LandingPage({
     };
   }, [onStartCare]);
 
-  async function requestResumeCode() {
-    setResumeLoading(true);
-    setResumeError(null);
-    try {
-      const result = await startFamilyProfileResume(resumePhone);
-      setResumeMessage(result.message);
-    } catch (cause) {
-      setResumeError(cause instanceof Error ? cause.message : "Unable to request a code");
-    } finally {
-      setResumeLoading(false);
-    }
-  }
-
-  async function verifyResumeCode() {
-    setResumeLoading(true);
-    setResumeError(null);
-    try {
-      const result = await verifyFamilyProfileResume(resumePhone, resumeCode.trim());
-      if (!result.verified) {
-        setResumeError(
-          "The code could not be verified, or no active saved profile was found. Check the number and code.",
-        );
-        return;
-      }
-      if (!result.resume_token || result.profiles.length === 0) {
-        setResumeError("No unexpired saved profile was found for this number.");
-        return;
-      }
-      setResumeToken(result.resume_token);
-      setSavedProfiles(result.profiles);
-      setResumeMessage("Choose the saved profile you want to use.");
-    } catch (cause) {
-      setResumeError(cause instanceof Error ? cause.message : "Unable to verify this number");
-    } finally {
-      setResumeLoading(false);
-    }
-  }
-
-  async function openSavedProfile(profile: SavedFamilyProfileSummary) {
-    if (!resumeToken) {
-      setResumeError("Your verification expired. Start again to request a new code.");
-      return;
-    }
-    setResumeLoading(true);
-    setResumeError(null);
-    try {
-      const session = await resumeFamilyProfile(profile.profile_id, resumeToken);
-      closeResumeDialog();
-      onResumeSession(session);
-    } catch (cause) {
-      setResumeError(cause instanceof Error ? cause.message : "Unable to resume this profile");
-    } finally {
-      setResumeLoading(false);
-    }
-  }
-
-  async function deleteSavedProfiles() {
-    if (!resumeToken || !window.confirm("Delete all saved care-profile data for this number?")) {
-      return;
-    }
-    setResumeLoading(true);
-    setResumeError(null);
-    try {
-      await deleteSavedFamilyProfiles(resumeToken);
-      setSavedProfiles([]);
-      setResumeToken(null);
-      setResumeMessage("Saved profile data has been deleted.");
-      setProfileDeleted(true);
-    } catch (cause) {
-      setResumeError(cause instanceof Error ? cause.message : "Unable to delete saved profiles");
-    } finally {
-      setResumeLoading(false);
-    }
-  }
-
   return (
     <div className="landing-page">
       <div className="landing-backdrop" aria-hidden="true">
@@ -332,7 +240,12 @@ function LandingPage({
             <span>Zenkai <small>AI</small></span>
           </a>
           <div className="landing-nav-links">
-            <button type="button" className="nav-plain" onClick={onStartCare}>Care Navigator</button>
+            <button type="button" className="nav-plain" onClick={onStartCare}>
+              Care Navigator
+            </button>
+            <button type="button" className="nav-plain" onClick={onTrackRequest}>
+              Track Request
+            </button>
             <a href="#how-it-works">How It Works</a>
             <a href="#innovation">Capabilities</a>
             <button type="button" className="nav-plain" onClick={onProviderApply}>
@@ -341,11 +254,6 @@ function LandingPage({
             {showStaffPortal ? (
               <button type="button" className="nav-plain" onClick={onStaffPortal}>
                 Staff Operations
-              </button>
-            ) : null}
-            {showPatientDashboard ? (
-              <button type="button" className="nav-plain" onClick={onPatientDashboard}>
-                Patient Dashboard
               </button>
             ) : null}
             {showAdminDashboard ? (
@@ -364,19 +272,11 @@ function LandingPage({
               </>
             ) : (
               <>
-                <button
-                  type="button"
-                  className="nav-plain"
-                  onClick={() => onPatientAuthentication(false)}
-                >
+                <button type="button" className="nav-plain" onClick={onLogin}>
                   Log in
                 </button>
-                <button
-                  type="button"
-                  className="nav-plain"
-                  onClick={() => onPatientAuthentication(true)}
-                >
-                  Create account
+                <button type="button" className="nav-plain" onClick={onProviderSignup}>
+                  Create provider account
                 </button>
               </>
             )}
@@ -409,23 +309,32 @@ function LandingPage({
             <Reveal delay={90}>
               <p className="hero-description">
                 Explore home care, recovery support, and senior living options through a guided
-                conversation. Type or use browser speech when available.
+                conversation. No account required for families — track requests anytime using your
+                tracking code.
               </p>
             </Reveal>
-            <Reveal delay={125}>
-              <p className="deployment-note" role="note">
-                Evaluation deployments may process messages with a hosted AI provider. Use only
-                fictional details; provider listings and referrals are simulated.
-              </p>
-            </Reveal>
+            {publicDemo ? (
+              <Reveal delay={125}>
+                <p className="deployment-note" role="note">
+                  Simulated data: Evaluation deployments may process messages with a hosted AI
+                  provider. Use only fictional details; provider listings and referrals are simulated.
+                </p>
+              </Reveal>
+            ) : null}
             <Reveal delay={160}>
               <div className="hero-actions">
                 <button type="button" className="button-primary" onClick={onStartCare}>
                   Start Care Navigation — It&apos;s Free <ArrowIcon />
                 </button>
-                <button type="button" className="button-secondary" onClick={onRunDemo}>
-                  <PlayIcon /> Watch Guided Demo
-                </button>
+                {publicDemo && onRunDemo ? (
+                  <button type="button" className="button-secondary" onClick={onRunDemo}>
+                    <PlayIcon /> Watch Guided Demo
+                  </button>
+                ) : (
+                  <button type="button" className="button-secondary" onClick={onTrackRequest}>
+                    Track Existing Request
+                  </button>
+                )}
               </div>
             </Reveal>
             <Reveal delay={220}>
@@ -433,20 +342,6 @@ function LandingPage({
                 Press <kbd>⌘</kbd> + <kbd>K</kbd> or speak directly with your microphone
               </p>
             </Reveal>
-            {allowProfileResume ? (
-              <Reveal delay={250}>
-                <button
-                  type="button"
-                  className="resume-profile-link"
-                  onClick={() => {
-                    setResumeOpen(true);
-                    setResumeError(null);
-                  }}
-                >
-                  Returning family? Resume a saved profile
-                </button>
-              </Reveal>
-            ) : null}
             <Reveal delay={280}>
               <div className="trust-strip">
                 <p>Supporting Indian care pathways across</p>
@@ -465,15 +360,23 @@ function LandingPage({
         <section className="preview-section" aria-labelledby="preview-title">
           <Reveal className="section-heading centered">
             <p className="section-eyebrow">The Navigator</p>
-            <h2 id="preview-title">Empathetic guidance.<br /><span>Clear next steps.</span></h2>
+            <h2 id="preview-title">
+              Empathetic guidance.
+              <br />
+              <span>Clear next steps.</span>
+            </h2>
           </Reveal>
 
           <Reveal className="macbook-wrap" delay={100}>
             <div className="macbook-shadow" />
             <div className="mac-screen">
-              <div className="mac-camera"><span /></div>
+              <div className="mac-camera">
+                <span />
+              </div>
               <div className="mac-menubar">
-                <div className="mac-brand"><span className="mini-mark">Z</span> Zenkai</div>
+                <div className="mac-brand">
+                  <span className="mini-mark">Z</span> Zenkai
+                </div>
                 <div className="mac-tabs" role="tablist" aria-label="Navigator preview">
                   {["Intake", "Providers", "Referrals"].map((tab) => (
                     <button
@@ -488,65 +391,155 @@ function LandingPage({
                     </button>
                   ))}
                 </div>
-                <span className="local-badge"><span /> ILLUSTRATIVE DEMO</span>
+                <span className="local-badge">
+                  <span /> {publicDemo ? "ILLUSTRATIVE DEMO" : "LIVE WORKFLOW"}
+                </span>
               </div>
               <div className="browser-bar">
-                <div className="traffic-lights" aria-hidden="true"><i /><i /><i /></div>
-                <div className="browser-address"><span>⌑</span> zenkai.care/navigate</div>
-                <span className="browser-menu" aria-hidden="true">•••</span>
+                <div className="traffic-lights" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                </div>
+                <div className="browser-address">
+                  <span>⌑</span> zenkai.care/care
+                </div>
+                <span className="browser-menu" aria-hidden="true">
+                  •••
+                </span>
               </div>
               <div className="preview-app">
                 <aside className="preview-sidebar">
-                  <div className="preview-side-brand"><span className="mini-mark">Z</span><strong>ZENKAI</strong></div>
+                  <div className="preview-side-brand">
+                    <span className="mini-mark">Z</span>
+                    <strong>ZENKAI</strong>
+                  </div>
                   <p className="side-label">CARE WORKSPACE</p>
-                  <span className="side-link selected">◉ <span>New intake</span></span>
-                  <span className="side-link">⌂ <span>Care pathways</span></span>
-                  <span className="side-link">▤ <span>Referral summary</span></span>
-                  <div className="privacy-note"><span>✦</span><div><strong>Sample scenario</strong><small>Fictional details</small></div></div>
+                  <span className="side-link selected">
+                    ◉ <span>New intake</span>
+                  </span>
+                  <span className="side-link">
+                    ⌂ <span>Verified providers</span>
+                  </span>
+                  <span className="side-link">
+                    ▤ <span>Request tracking</span>
+                  </span>
+                  <div className="privacy-note">
+                    <span>✦</span>
+                    <div>
+                      <strong>{publicDemo ? "Demo scenario" : "Consent protected"}</strong>
+                      <small>{publicDemo ? "Fictional details" : "Code-based tracking"}</small>
+                    </div>
+                  </div>
                 </aside>
                 <div className="preview-content">
                   <div className="preview-content-top">
-                    <div><small>CARE NAVIGATION / INTAKE</small><h3>{previewTab === "Intake" ? "A clear next step, together." : previewTab === "Providers" ? "Care options near Kothrud" : "A structured handoff"}</h3></div>
-                    <span className="demo-status"><i /> SAMPLE CASE</span>
+                    <div>
+                      <small>CARE NAVIGATION / INTAKE</small>
+                      <h3>
+                        {previewTab === "Intake"
+                          ? "A clear next step, together."
+                          : previewTab === "Providers"
+                            ? "Verified options near you"
+                            : "Trackable provider handoff"}
+                      </h3>
+                    </div>
+                    <span className="demo-status">
+                      <i /> {publicDemo ? "SAMPLE VIEW" : "DIRECT HANDOFF"}
+                    </span>
                   </div>
                   {previewTab === "Intake" ? (
                     <>
                       <div className="preview-message">
                         <span className="assistant-avatar">Z</span>
-                        <p>I can help you explore care after your father&apos;s stroke. What kind of support would feel most helpful right now?</p>
+                        <p>
+                          Tell us your loved one&apos;s care needs, city or PIN code, and budget so
+                          we can match verified elder-care organizations.
+                        </p>
                       </div>
                       <div className="case-card">
-                        <div className="case-card-heading"><span>CARE SUMMARY</span><span className="case-tag">SAMPLE CASE</span></div>
-                        <div className="case-details">
-                          <div><small>CARE RECIPIENT</small><strong>76-year-old father</strong></div>
-                          <div><small>LOCATION</small><strong>Kothrud, Pune · 411038</strong></div>
-                          <div><small>CARE NEED</small><strong>Home nursing + Marathi physio</strong></div>
-                          <div><small>MONTHLY BUDGET</small><strong>₹35,000</strong></div>
+                        <div className="case-card-heading">
+                          <span>CARE SUMMARY</span>
+                          <span className="case-tag">
+                            {publicDemo ? "DEMO PROFILE" : "STRUCTURED INTAKE"}
+                          </span>
                         </div>
-                        <div className="match-summary"><span className="match-check">✓</span><strong>3 illustrative sample listings</strong><small>Fictional demo data—not actual matches</small></div>
+                        <div className="case-details">
+                          <div>
+                            <small>CARE TYPE</small>
+                            <strong>Post-stroke home nursing</strong>
+                          </div>
+                          <div>
+                            <small>LOCATION</small>
+                            <strong>City &amp; 6-digit PIN</strong>
+                          </div>
+                          <div>
+                            <small>LANGUAGES</small>
+                            <strong>Regional language filter</strong>
+                          </div>
+                          <div>
+                            <small>MONTHLY BUDGET</small>
+                            <strong>Matched within INR range</strong>
+                          </div>
+                        </div>
+                        <div className="match-summary">
+                          <span className="match-check">✓</span>
+                          <strong>{publicDemo ? "Sample listings ranked" : "Verified directory matching"}</strong>
+                          <small>
+                            {publicDemo
+                              ? "Demo data — no real provider contacted"
+                              : "Consented requests receive a live ZNK tracking code"}
+                          </small>
+                        </div>
                       </div>
                     </>
                   ) : previewTab === "Providers" ? (
                     <div className="preview-provider-list">
-                      {["Post-Stroke Home Nursing", "Geriatric Neuro-Rehab", "Marathi Physiotherapy"].map((service, index) => (
-                        <article key={service}><span className="provider-number">0{index + 1}</span><div><strong>{service}</strong><small>Kothrud area · Sample listing · Marathi / Hindi / English</small></div><b>₹{index === 0 ? "24k+" : "900+"}</b></article>
+                      {[
+                        "Post-Stroke Home Nursing",
+                        "Skilled Memory & Dementia Care",
+                        "Assisted Senior Rehabilitation",
+                      ].map((service, index) => (
+                        <article key={service}>
+                          <span className="provider-number">0{index + 1}</span>
+                          <div>
+                            <strong>{service}</strong>
+                            <small>Verified license · Language &amp; service radius checked</small>
+                          </div>
+                          <b>INR Range</b>
+                        </article>
                       ))}
                     </div>
                   ) : (
                     <div className="preview-referral">
                       <div className="referral-check">✓</div>
-                      <h4>Referral summary ready</h4>
-                      <p>Care needs, language preferences, location, and budget are gathered in one clear handoff.</p>
-                      <span>SIMULATED REFERRAL · NO PROVIDER CONTACTED</span>
+                      <h4>Tracking code issued</h4>
+                      <p>
+                        Once you confirm consent, your request reaches the provider&apos;s live
+                        dashboard and you get a tracking code to monitor every update.
+                      </p>
+                      <span>
+                        {publicDemo ? "SIMULATED REFERRAL · EVALUATION MODE" : "REAL-TIME TRACKING CODE"}
+                      </span>
                     </div>
                   )}
-                  <div className="preview-composer"><span>Tell Zenkai what matters most...</span><span className="composer-mic">◉</span><span className="composer-send">↑</span></div>
+                  <div className="preview-composer">
+                    <span>Tell Zenkai what matters most...</span>
+                    <span className="composer-mic">◉</span>
+                    <span className="composer-send">↑</span>
+                  </div>
                 </div>
               </div>
               <div className="mac-hinge" />
             </div>
-            <div className="mac-base"><span /></div>
-            <p className="preview-caption">Illustrative preview only. Listings are fictional and referrals are simulated.</p>
+            <div className="mac-base">
+              <span />
+            </div>
+            <p className="preview-caption">
+              {publicDemo
+                ? "Evaluation preview with simulated fixtures."
+                : "Families complete intake without registration; care agencies manage verification and requests from the Provider Dashboard."}
+            </p>
           </Reveal>
         </section>
 
@@ -554,18 +547,30 @@ function LandingPage({
           <div className="challenge-frame" />
           <div className="section-inner">
             <Reveal className="section-heading centered">
-              <div className="section-pill"><i /> THE CHALLENGE <i /></div>
-              <h2 id="challenge-title">Why Current Elder-Care<br /><span>Navigation Falls Short</span></h2>
+              <div className="section-pill">
+                <i /> THE CHALLENGE <i />
+              </div>
+              <h2 id="challenge-title">
+                Why Current Elder-Care
+                <br />
+                <span>Navigation Falls Short</span>
+              </h2>
               <p>Families deserve a clearer, calmer way to find the right support.</p>
             </Reveal>
             <div className="challenge-grid">
               {challenges.map((item, index) => (
                 <Reveal key={item.title} delay={index * 100}>
                   <article className={`challenge-card tone-${item.tone}`}>
-                    <div className="card-number"><span>0{index + 1}</span><i /></div>
+                    <div className="card-number">
+                      <span>0{index + 1}</span>
+                      <i />
+                    </div>
                     <h3>{item.title}</h3>
                     <p>{item.description}</p>
-                    <div className="stat-block"><strong>{item.stat}</strong><span>{item.label}</span></div>
+                    <div className="stat-block">
+                      <strong>{item.stat}</strong>
+                      <span>{item.label}</span>
+                    </div>
                   </article>
                 </Reveal>
               ))}
@@ -576,8 +581,14 @@ function LandingPage({
         <section id="how-it-works" className="steps-section" aria-labelledby="steps-title">
           <div className="section-inner">
             <Reveal className="section-heading steps-heading">
-              <div className="section-pill light"><i /> HOW IT WORKS</div>
-              <h2 id="steps-title">Three Steps to<br /><span>an Informed Care Choice</span></h2>
+              <div className="section-pill light">
+                <i /> HOW IT WORKS
+              </div>
+              <h2 id="steps-title">
+                Three Steps to
+                <br />
+                <span>an Informed Care Choice</span>
+              </h2>
               <p>From first conversation to a structured next step—without complicated forms.</p>
             </Reveal>
             <div className="steps-list">
@@ -585,9 +596,16 @@ function LandingPage({
               {steps.map((step, index) => (
                 <Reveal key={step.title} delay={index * 120}>
                   <article className={`step-card step-offset-${index}`}>
-                    <span className="step-marker" style={{ backgroundColor: step.color }}>{`0${index + 1}`}</span>
-                    <div className="step-copy"><h3>{step.title}</h3><p>{step.description}</p></div>
-                    <span className="step-arrow"><ArrowIcon /></span>
+                    <span className="step-marker" style={{ backgroundColor: step.color }}>
+                      {`0${index + 1}`}
+                    </span>
+                    <div className="step-copy">
+                      <h3>{step.title}</h3>
+                      <p>{step.description}</p>
+                    </div>
+                    <span className="step-arrow">
+                      <ArrowIcon />
+                    </span>
                   </article>
                 </Reveal>
               ))}
@@ -599,15 +617,24 @@ function LandingPage({
           <div className="innovation-frame" />
           <div className="section-inner">
             <Reveal className="section-heading centered">
-              <div className="section-pill dark"><i /> INNOVATION <i /></div>
-              <h2 id="innovation-title">What Makes Zenkai<br /><span>Different</span></h2>
+              <div className="section-pill dark">
+                <i /> INNOVATION <i />
+              </div>
+              <h2 id="innovation-title">
+                What Makes Zenkai
+                <br />
+                <span>Different</span>
+              </h2>
               <p>Thoughtful technology for real-world family care decisions.</p>
             </Reveal>
             <div className="innovation-grid">
               {innovations.map((feature, index) => (
                 <Reveal key={feature.title} delay={index * 70}>
                   <article className={`innovation-card accent-${feature.color}`}>
-                    <div className="card-number"><span>0{index + 1}</span><i /></div>
+                    <div className="card-number">
+                      <span>0{index + 1}</span>
+                      <i />
+                    </div>
                     <h3>{feature.title}</h3>
                     <p>{feature.description}</p>
                     <span className="feature-tag">{feature.tag}</span>
@@ -621,16 +648,30 @@ function LandingPage({
         <section className="toolkit-section" aria-labelledby="toolkit-title">
           <div className="section-inner">
             <Reveal className="section-heading centered">
-              <div className="section-pill toolkit-pill"><i /> COMPLETE TOOLKIT</div>
-              <h2 id="toolkit-title">Care-Navigation<br /><span>Tools</span></h2>
-              <p>Every part of the journey, in one simple workspace.</p>
+              <div className="section-pill toolkit-pill">
+                <i /> COMPLETE TOOLKIT
+              </div>
+              <h2 id="toolkit-title">
+                Care-Navigation
+                <br />
+                <span>Tools</span>
+              </h2>
             </Reveal>
             <div className="toolkit-grid">
               {toolkit.map((item, index) => (
-                <Reveal key={item} delay={index * 45} className={index === 0 || index === 7 ? "toolkit-featured" : ""}>
+                <Reveal
+                  key={item}
+                  delay={index * 45}
+                  className={index === 0 || index === 7 ? "toolkit-featured" : ""}
+                >
                   <article className={`toolkit-card toolkit-${index}`}>
-                    <span className="toolkit-icon" aria-hidden="true">{["✦", "◉", "◔", "⌖", "文", "▤", "◫", "↗"][index]}</span>
-                    <div><span className="toolkit-index">0{index + 1}</span><h3>{item}</h3></div>
+                    <span className="toolkit-icon" aria-hidden="true">
+                      {["✦", "◉", "◔", "⌖", "文", "▤", "◫", "↗"][index]}
+                    </span>
+                    <div>
+                      <span className="toolkit-index">0{index + 1}</span>
+                      <h3>{item}</h3>
+                    </div>
                   </article>
                 </Reveal>
               ))}
@@ -641,16 +682,31 @@ function LandingPage({
         <section className="bottom-cta">
           <div className="cta-glow" aria-hidden="true" />
           <Reveal className="cta-content">
-            <span className="cta-tag">Free for families <i /> Zero registration required</span>
-            <h2>Ready to Find the<br />Right Care?</h2>
-            <p>Start a guided voice or text consultation with Zenkai and match sample elder-care options in minutes.</p>
+            <span className="cta-tag">
+              Free for families <i /> No patient account needed
+            </span>
+            <h2>
+              Ready to Find the
+              <br />
+              Right Care?
+            </h2>
+            <p>
+              Start a guided voice or text consultation with Zenkai and receive matched elder-care
+              options with direct request tracking.
+            </p>
             <div className="hero-actions">
               <button type="button" className="button-primary cta-primary" onClick={onStartCare}>
                 Launch Care Assistant <ArrowIcon />
               </button>
-              <button type="button" className="button-secondary cta-secondary" onClick={onRunDemo}>
-                <PlayIcon /> Run Live Demo
-              </button>
+              {publicDemo && onRunDemo ? (
+                <button type="button" className="button-secondary cta-secondary" onClick={onRunDemo}>
+                  <PlayIcon /> Run Live Demo
+                </button>
+              ) : (
+                <button type="button" className="button-secondary cta-secondary" onClick={onTrackRequest}>
+                  Track a Request
+                </button>
+              )}
             </div>
           </Reveal>
         </section>
@@ -659,17 +715,39 @@ function LandingPage({
       <footer className="landing-footer">
         <div className="footer-main">
           <div className="footer-brand">
-            <a className="landing-brand" href="#home"><span className="brand-symbol">Z</span><span>Zenkai</span></a>
-            <p>Elder-care navigation prototype with sample provider matching.</p>
+            <a className="landing-brand" href="#home">
+              <span className="brand-symbol">Z</span>
+              <span>Zenkai</span>
+            </a>
+            <p>
+              {publicDemo
+                ? "Elder-care navigation evaluation with simulated provider matching."
+                : "Elder-care navigation with verified provider onboarding and code-based tracking."}
+            </p>
           </div>
           <div className="footer-links">
             <h3>Explore</h3>
-            <button type="button" onClick={onStartCare}>Care Navigator</button>
+            <button type="button" onClick={onStartCare}>
+              Care Navigator
+            </button>
+            <button type="button" onClick={onTrackRequest}>
+              Track Request
+            </button>
             <a href="#how-it-works">How It Works</a>
             <a href="#innovation">Capabilities</a>
-            <button type="button" onClick={onRunDemo}>Guided Demo</button>
-            <button type="button" onClick={onProviderApply}>Provider onboarding</button>
-            <button type="button" onClick={onStaffPortal}>Staff portal</button>
+            {publicDemo && onRunDemo ? (
+              <button type="button" onClick={onRunDemo}>
+                Guided Demo
+              </button>
+            ) : null}
+            <button type="button" onClick={onProviderApply}>
+              Provider Dashboard
+            </button>
+            {showStaffPortal ? (
+              <button type="button" onClick={onStaffPortal}>
+                Staff portal
+              </button>
+            ) : null}
             <a href="/privacy">Privacy Policy</a>
             <a href="/terms">Terms</a>
             <a href="/contact">Contact / Support</a>
@@ -677,144 +755,27 @@ function LandingPage({
           <div className="footer-built">
             <h3>Built With</h3>
             <div className="built-tags">
-              {["React 19", "Vite", "FastAPI", "PostgreSQL", "Ollama / Groq (configurable)", "Auth0", "Browser speech"].map((tag) => <span key={tag}>{tag}</span>)}
+              {[
+                "React 19",
+                "Vite",
+                "FastAPI",
+                "PostgreSQL",
+                "Ollama / Groq (configurable)",
+                "JWT Auth",
+                "Browser speech",
+              ].map((tag) => (
+                <span key={tag}>{tag}</span>
+              ))}
             </div>
           </div>
         </div>
-        <div className="footer-bottom"><span>© 2026 Zenkai. AI-Powered Elder-Care Navigation System.</span><span>Review the data-use notice <i /> Use fictional details in evaluation</span></div>
-      </footer>
-      {resumeOpen ? (
-        <div
-          className="resume-dialog-backdrop"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !resumeLoading) {
-              closeResumeDialog();
-            }
-          }}
-        >
-          <section
-            className="resume-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="resume-dialog-title"
-          >
-            <button
-              type="button"
-              className="resume-dialog-close"
-              aria-label="Close"
-              disabled={resumeLoading}
-              onClick={closeResumeDialog}
-            >
-              ×
-            </button>
-            <p className="section-eyebrow">PRIVATE PROFILE ACCESS</p>
-            <h2 id="resume-dialog-title">Resume your care profile</h2>
-            <p>
-              Verify the mobile number used when saving. Your previous conversation is not restored;
-              only your saved care details are used to start a fresh visit.
-            </p>
-            <label>
-              Indian mobile number
-              <input
-                autoComplete="tel"
-                inputMode="tel"
-                value={resumePhone}
-                onChange={(event) => setResumePhone(event.target.value)}
-                disabled={Boolean(resumeToken)}
-                placeholder="+91 98765 43210"
-              />
-            </label>
-            {profileDeleted ? (
-              <>
-                <p className="resume-dialog-message">{resumeMessage}</p>
-                <button
-                  type="button"
-                  className="button-secondary"
-                  onClick={closeResumeDialog}
-                >
-                  Done
-                </button>
-              </>
-            ) : !resumeToken ? (
-              <>
-                <button
-                  type="button"
-                  className="button-primary"
-                  onClick={() => void requestResumeCode()}
-                  disabled={resumeLoading || resumePhone.trim().length < 10}
-                >
-                  Send verification code
-                </button>
-                {resumeMessage ? <p className="resume-dialog-message">{resumeMessage}</p> : null}
-                {resumeMessage ? (
-                  <label>
-                    SMS verification code
-                    <input
-                      autoComplete="one-time-code"
-                      inputMode="numeric"
-                      maxLength={10}
-                      value={resumeCode}
-                      onChange={(event) => setResumeCode(event.target.value)}
-                    />
-                  </label>
-                ) : null}
-                {resumeMessage ? (
-                  <button
-                    type="button"
-                    className="button-secondary"
-                    onClick={() => void verifyResumeCode()}
-                    disabled={resumeLoading || !resumeCode.trim()}
-                  >
-                    Verify and continue
-                  </button>
-                ) : null}
-              </>
-            ) : (
-              <div className="saved-profile-options">
-                {savedProfiles.map((profile) => (
-                  <article key={profile.profile_id}>
-                    <div>
-                      <strong>
-                        {profile.recipient_age ? `Age ${profile.recipient_age}` : "Care profile"}
-                        {profile.city ? ` · ${profile.city}` : ""}
-                      </strong>
-                      <p>
-                        {profile.care_types.join(", ") || "Care needs saved"}
-                        {profile.postal_code ? ` · PIN ${profile.postal_code}` : ""}
-                      </p>
-                      <small>
-                        Expires {new Date(profile.expires_at).toLocaleDateString("en-IN")}
-                      </small>
-                    </div>
-                    <button
-                      type="button"
-                      className="button-primary"
-                      disabled={resumeLoading}
-                      onClick={() => void openSavedProfile(profile)}
-                    >
-                      Use profile
-                    </button>
-                  </article>
-                ))}
-                <button
-                  type="button"
-                  className="resume-delete-button"
-                  disabled={resumeLoading}
-                  onClick={() => void deleteSavedProfiles()}
-                >
-                  Delete saved profile data
-                </button>
-              </div>
-            )}
-            {resumeLoading ? <p role="status">Please wait…</p> : null}
-            {resumeError ? <p className="resume-dialog-error" role="alert">{resumeError}</p> : null}
-            <p className="resume-dialog-footnote">
-              Saved profiles expire after 90 days. Each new visit asks for fresh consent before
-              storing details, contacting you, or sharing information with a provider.
-            </p>
-          </section>
+        <div className="footer-bottom">
+          <span>© 2026 Zenkai. AI-Powered Elder-Care Navigation System.</span>
+          <span>
+            Consent-led data handling <i /> Tracking code status lookup
+          </span>
         </div>
-      ) : null}
+      </footer>
     </div>
   );
 }

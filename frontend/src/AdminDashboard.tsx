@@ -1,0 +1,1056 @@
+import { Suspense, lazy, useCallback, useEffect, useState, type FormEvent } from "react";
+
+import {
+  deactivateProvider,
+  getAdminAnalytics,
+  getAdminDashboard,
+  getAdminProviderApplicationDetail,
+  getAdminProviderApplicationsPage,
+  getAdminProviders,
+  getAdminReferralsPage,
+  getAdminUsersPage,
+  reviewProviderApplication,
+} from "./api";
+import type {
+  AdminAnalytics,
+  AdminDashboard as AdminDashboardData,
+  AdminUser,
+  PaginatedResponse,
+  ProviderApplication,
+  ProviderListing,
+  ReferralQueueItem,
+} from "./api";
+import type { AnalyticsStatusFilter } from "./AdminCharts";
+import { useAuthSession } from "./authContext";
+import { isPublicDemoMode } from "./demoMode";
+import NotificationBell from "./NotificationBell";
+import { LiveStatusBadge, NoAccessPrompt, PortalHeader, SignInPrompt } from "./PortalPages";
+import { useLiveEvents, type LiveConnectionState } from "./useLiveEvents";
+import "./PortalPages.css";
+
+const LazyAdminCharts = lazy(() => import("./AdminCharts"));
+
+export type AdminReviewModalState = {
+  application: ProviderApplication;
+  decision: "approve" | "reject";
+  notes: string;
+} | null;
+
+export type AdminDashboardViewProps = {
+  onBack: () => void;
+  userName?: string | null;
+  onLogout?: () => void;
+  days: number;
+  onDaysChange: (days: number) => void;
+  analyticsStatusFilter: AnalyticsStatusFilter;
+  onAnalyticsStatusFilterChange: (value: AnalyticsStatusFilter) => void;
+  appStatusFilter: string;
+  onAppStatusFilterChange: (value: string) => void;
+  appSearch: string;
+  onAppSearchChange: (value: string) => void;
+  appPage: number;
+  onAppPageChange: (page: number) => void;
+  referralStatusFilter: string;
+  onReferralStatusFilterChange: (value: string) => void;
+  referralProviderFilter: string;
+  onReferralProviderFilterChange: (value: string) => void;
+  referralPage: number;
+  onReferralPageChange: (page: number) => void;
+  userRoleFilter: string;
+  onUserRoleFilterChange: (value: string) => void;
+  userPage: number;
+  onUserPageChange: (page: number) => void;
+  onRefresh: () => void;
+  onOpenDetail: (application: ProviderApplication) => void;
+  onStartReview: (application: ProviderApplication, decision: "approve" | "reject") => void;
+  onDeactivateProvider?: (providerId: string) => void;
+  liveStatus: LiveConnectionState;
+  lastUpdated: string | null;
+  savingApplicationId: string | null;
+  loading: boolean;
+  error: string | null;
+  notice?: string | null;
+  publicDemo: boolean;
+  dashboard: AdminDashboardData | null;
+  analytics: AdminAnalytics | null;
+  applicationsPage: PaginatedResponse<ProviderApplication>;
+  referralsPage: PaginatedResponse<ReferralQueueItem>;
+  usersPage: PaginatedResponse<AdminUser>;
+  listings: ProviderListing[];
+  headerMeta?: React.ReactNode;
+};
+
+function formatDateTime(value: string | null | undefined): string {
+  if (!value) {
+    return "—";
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return value;
+  }
+  return parsed.toLocaleString();
+}
+
+export function AdminDashboardView({
+  onBack,
+  userName,
+  onLogout,
+  days,
+  onDaysChange,
+  analyticsStatusFilter,
+  onAnalyticsStatusFilterChange,
+  appStatusFilter,
+  onAppStatusFilterChange,
+  appSearch,
+  onAppSearchChange,
+  appPage,
+  onAppPageChange,
+  referralStatusFilter,
+  onReferralStatusFilterChange,
+  referralProviderFilter,
+  onReferralProviderFilterChange,
+  referralPage,
+  onReferralPageChange,
+  userRoleFilter,
+  onUserRoleFilterChange,
+  userPage,
+  onUserPageChange,
+  onRefresh,
+  onOpenDetail,
+  onStartReview,
+  onDeactivateProvider,
+  liveStatus,
+  lastUpdated,
+  savingApplicationId,
+  loading,
+  error,
+  notice,
+  publicDemo,
+  dashboard,
+  analytics,
+  applicationsPage,
+  referralsPage,
+  usersPage,
+  listings,
+  headerMeta,
+}: AdminDashboardViewProps) {
+  const totalReferrals = dashboard
+    ? Object.values(dashboard.referrals).reduce((sum, count) => sum + count, 0)
+    : 0;
+
+  return (
+    <div className="portal-shell">
+      <PortalHeader
+        title="Admin Console"
+        description="Live verification governance, referral tracking, and operational analytics backed by PostgreSQL."
+        onBack={onBack}
+        actions={
+          <div className="portal-header-actions">
+            <LiveStatusBadge status={liveStatus} lastUpdated={lastUpdated} />
+            {headerMeta}
+            {userName ? (
+              <span className="portal-user-pill">
+                Signed in as <strong>{userName}</strong>
+              </span>
+            ) : null}
+            <button type="button" className="portal-secondary-button" onClick={onRefresh} disabled={loading}>
+              {loading ? "Refreshing…" : "Refresh"}
+            </button>
+            {onLogout ? (
+              <button type="button" className="portal-secondary-button" onClick={onLogout}>
+                Sign out
+              </button>
+            ) : null}
+          </div>
+        }
+      />
+
+      <main className="portal-main">
+        {publicDemo ? (
+          <div className="portal-demo-banner" role="status">
+            <strong>Simulated data:</strong> Evaluation mode is active (`PUBLIC_DEMO_MODE=true`). Non-evaluation environments disable all demo fixtures automatically.
+          </div>
+        ) : null}
+
+        {notice ? (
+          <div className="portal-toast-banner" role="status">
+            {notice}
+          </div>
+        ) : null}
+
+        {error ? (
+          <div className="portal-error-banner" role="alert">
+            <span>{error}</span>
+            <button type="button" className="portal-secondary-button" onClick={onRefresh}>
+              Retry
+            </button>
+          </div>
+        ) : null}
+
+        {loading && !dashboard ? (
+          <section className="admin-stat-grid" aria-busy="true">
+            <div className="portal-skeleton-card" />
+            <div className="portal-skeleton-card" />
+            <div className="portal-skeleton-card" />
+            <div className="portal-skeleton-card" />
+          </section>
+        ) : dashboard ? (
+          <section className="admin-stat-grid">
+            <article className="admin-stat-card">
+              <span>Verified Providers</span>
+              <strong>{dashboard.provider_counts?.verified ?? dashboard.providers}</strong>
+              <small>
+                {dashboard.provider_counts?.active ?? dashboard.providers} active · +{dashboard.new_providers_7d} in 7d · +{dashboard.new_providers_30d} in 30d
+              </small>
+            </article>
+            <article className="admin-stat-card">
+              <span>Pending Applications</span>
+              <strong>{dashboard.applications.pending_review ?? 0}</strong>
+              <small>
+                {dashboard.applications.approved ?? 0} approved · {dashboard.applications.rejected ?? 0} rejected
+              </small>
+            </article>
+            <article className="admin-stat-card">
+              <span>Total Referrals</span>
+              <strong>{totalReferrals}</strong>
+              <small>
+                {dashboard.referrals.pending_provider_response ?? 0} pending · +{dashboard.new_referrals_7d} in 7d · +{dashboard.new_referrals_30d} in 30d
+              </small>
+            </article>
+            <article className="admin-stat-card">
+              <span>Acceptance Rate</span>
+              <strong>{dashboard.acceptance_rate.toFixed(1)}%</strong>
+              <small>
+                {dashboard.referrals.provider_accepted ?? 0} accepted of decided referrals
+              </small>
+            </article>
+          </section>
+        ) : (
+          <section className="portal-card">
+            <p className="portal-muted">No dashboard summary loaded yet.</p>
+          </section>
+        )}
+
+        <section className="portal-card">
+          <div className="portal-section-header">
+            <div>
+              <h2>Trends & Analytics</h2>
+              <p className="portal-muted">Continuous UTC daily activity across signups, onboarding, and referrals.</p>
+            </div>
+            <div className="portal-filter-row">
+              <div className="portal-segmented" role="group" aria-label="Analytics window">
+                {[7, 30, 90].map((windowDays) => (
+                  <button
+                    key={windowDays}
+                    type="button"
+                    className={days === windowDays ? "active" : ""}
+                    onClick={() => onDaysChange(windowDays)}
+                  >
+                    {windowDays}d
+                  </button>
+                ))}
+              </div>
+              <label className="portal-inline-label">
+                Referrals view
+                <select
+                  value={analyticsStatusFilter}
+                  onChange={(event) =>
+                    onAnalyticsStatusFilterChange(event.target.value as AnalyticsStatusFilter)
+                  }
+                >
+                  <option value="all">All created</option>
+                  <option value="accepted">Accepted only</option>
+                  <option value="rejected">Rejected only</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <Suspense fallback={<div className="portal-skeleton-card" />}>
+            <LazyAdminCharts
+              analytics={analytics}
+              days={days}
+              statusFilter={analyticsStatusFilter}
+              loading={loading}
+            />
+          </Suspense>
+        </section>
+
+        <section className="portal-card">
+          <div className="portal-section-header">
+            <div>
+              <h2>Provider Applications ({applicationsPage.total})</h2>
+              <p className="portal-muted">Verify registration numbers and approve organizations before listing.</p>
+            </div>
+            <div className="portal-filter-row">
+              <input
+                type="search"
+                className="portal-search-input"
+                placeholder="Search org, city, license…"
+                value={appSearch}
+                onChange={(event) => onAppSearchChange(event.target.value)}
+                aria-label="Search provider applications"
+              />
+              <select
+                value={appStatusFilter}
+                onChange={(event) => onAppStatusFilterChange(event.target.value)}
+                aria-label="Filter application status"
+              >
+                <option value="pending_review">Pending review</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+                <option value="all">All statuses</option>
+              </select>
+            </div>
+          </div>
+
+          {loading && applicationsPage.items.length === 0 ? (
+            <div className="portal-skeleton-list" aria-busy="true">
+              <div className="portal-skeleton-row" />
+              <div className="portal-skeleton-row" />
+            </div>
+          ) : applicationsPage.items.length === 0 ? (
+            <p className="portal-empty-state">No applications yet matching the current filter.</p>
+          ) : (
+            <div className="portal-table-wrap">
+              <table className="portal-table">
+                <thead>
+                  <tr>
+                    <th>Organization</th>
+                    <th>Registration</th>
+                    <th>Location & Care</th>
+                    <th>Status</th>
+                    <th>Submitted</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {applicationsPage.items.map((application) => {
+                    const isSaving = savingApplicationId === application.id;
+                    const decided = application.status !== "pending_review";
+                    return (
+                      <tr key={application.id}>
+                        <td>
+                          <strong>{application.organization_name}</strong>
+                          <div className="portal-cell-sub">
+                            {application.contact_name} · {application.contact_email}
+                          </div>
+                        </td>
+                        <td>
+                          <span>{application.license_number}</span>
+                          <div className="portal-cell-sub">{application.license_authority}</div>
+                        </td>
+                        <td>
+                          <span>
+                            {application.profile.address.city}, {application.profile.address.state}
+                          </span>
+                          <div className="portal-cell-sub">
+                            {application.profile.provider_type.replaceAll("_", " ")} · ₹
+                            {application.profile.pricing.monthly_min.toLocaleString()}–₹
+                            {application.profile.pricing.monthly_max.toLocaleString()}
+                          </div>
+                        </td>
+                        <td>
+                          <span className={`status-tag status-${application.status}`}>
+                            {application.status.replaceAll("_", " ")}
+                          </span>
+                          {application.rejection_reason ? (
+                            <div className="portal-cell-sub">Reason: {application.rejection_reason}</div>
+                          ) : null}
+                        </td>
+                        <td>{formatDateTime(application.created_at)}</td>
+                        <td>
+                          <div className="portal-table-actions">
+                            <button
+                              type="button"
+                              className="portal-secondary-button"
+                              onClick={() => onOpenDetail(application)}
+                            >
+                              Details
+                            </button>
+                            {!decided ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="portal-primary"
+                                  disabled={isSaving}
+                                  onClick={() => onStartReview(application, "approve")}
+                                >
+                                  {isSaving ? "Saving…" : "Approve"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="portal-danger"
+                                  disabled={isSaving}
+                                  onClick={() => onStartReview(application, "reject")}
+                                >
+                                  {isSaving ? "Saving…" : "Reject"}
+                                </button>
+                              </>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div className="portal-pagination">
+            <span>
+              Page {applicationsPage.page} of {applicationsPage.total_pages}
+            </span>
+            <div>
+              <button
+                type="button"
+                className="portal-secondary-button"
+                disabled={appPage <= 1 || loading}
+                onClick={() => onAppPageChange(appPage - 1)}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="portal-secondary-button"
+                disabled={appPage >= applicationsPage.total_pages || loading}
+                onClick={() => onAppPageChange(appPage + 1)}
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section className="portal-card">
+          <div className="portal-section-header">
+            <div>
+              <h2>Referral Queue ({referralsPage.total})</h2>
+              <p className="portal-muted">Track patient referrals, tracking codes, and provider response times.</p>
+            </div>
+            <div className="portal-filter-row">
+              <select
+                value={referralStatusFilter}
+                onChange={(event) => onReferralStatusFilterChange(event.target.value)}
+                aria-label="Filter referrals by status"
+              >
+                <option value="all">All statuses</option>
+                <option value="pending_provider_response">Pending provider</option>
+                <option value="provider_accepted">Accepted</option>
+                <option value="provider_declined">Declined</option>
+                <option value="pending_operator_review">Pending operator</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+              <select
+                value={referralProviderFilter}
+                onChange={(event) => onReferralProviderFilterChange(event.target.value)}
+                aria-label="Filter referrals by provider"
+              >
+                <option value="">All providers</option>
+                {listings.map((provider) => (
+                  <option key={provider.id} value={provider.id}>
+                    {provider.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {referralsPage.items.length === 0 ? (
+            <p className="portal-empty-state">No referrals found for this filter.</p>
+          ) : (
+            <div className="portal-table-wrap">
+              <table className="portal-table">
+                <thead>
+                  <tr>
+                    <th>Tracking Code</th>
+                    <th>Provider</th>
+                    <th>Location & Needs</th>
+                    <th>Status</th>
+                    <th>Submitted / Responded</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {referralsPage.items.map((referral) => (
+                    <tr key={referral.referral_id}>
+                      <td>
+                        <code>{referral.tracking_code ?? referral.referral_id.slice(0, 8)}</code>
+                      </td>
+                      <td>
+                        <strong>{referral.provider.name}</strong>
+                        <div className="portal-cell-sub">{referral.provider.type.replaceAll("_", " ")}</div>
+                      </td>
+                      <td>
+                        <span>
+                          {referral.care_summary.city ?? "—"} ({referral.care_summary.postal_code ?? "—"})
+                        </span>
+                        <div className="portal-cell-sub">
+                          {referral.care_summary.care_types.join(", ") || "General elder care"}
+                        </div>
+                      </td>
+                      <td>
+                        <span className={`status-tag status-${referral.status}`}>
+                          {referral.status.replaceAll("_", " ")}
+                        </span>
+                      </td>
+                      <td>
+                        <div>{formatDateTime(referral.submitted_at)}</div>
+                        {referral.responded_at ? (
+                          <div className="portal-cell-sub">Responded: {formatDateTime(referral.responded_at)}</div>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div className="portal-pagination">
+            <span>
+              Page {referralsPage.page} of {referralsPage.total_pages}
+            </span>
+            <div>
+              <button
+                type="button"
+                className="portal-secondary-button"
+                disabled={referralPage <= 1 || loading}
+                onClick={() => onReferralPageChange(referralPage - 1)}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="portal-secondary-button"
+                disabled={referralPage >= referralsPage.total_pages || loading}
+                onClick={() => onReferralPageChange(referralPage + 1)}
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section className="portal-two-col">
+          <section className="portal-card">
+            <div className="portal-section-header">
+              <h2>Users ({usersPage.total})</h2>
+              <select
+                value={userRoleFilter}
+                onChange={(event) => onUserRoleFilterChange(event.target.value)}
+                aria-label="Filter users by role"
+              >
+                <option value="all">All roles</option>
+                <option value="provider_applicant">Provider applicants</option>
+                <option value="provider">Approved providers</option>
+                <option value="operator">Staff</option>
+                <option value="admin">Admins</option>
+              </select>
+            </div>
+            {usersPage.items.length === 0 ? (
+              <p className="portal-empty-state">No users found for this role.</p>
+            ) : (
+              <div className="portal-table-wrap">
+                <table className="portal-table">
+                  <thead>
+                    <tr>
+                      <th>Name / Email</th>
+                      <th>Role</th>
+                      <th>Joined</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {usersPage.items.map((account) => (
+                      <tr key={account.subject}>
+                        <td>
+                          <strong>{account.name ?? "Account"}</strong>
+                          <div className="portal-cell-sub">{account.email ?? account.subject}</div>
+                        </td>
+                        <td>
+                          <span className="status-tag">{account.role}</span>
+                        </td>
+                        <td>{formatDateTime(account.created_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div className="portal-pagination">
+              <span>
+                Page {usersPage.page} of {usersPage.total_pages}
+              </span>
+              <div>
+                <button
+                  type="button"
+                  className="portal-secondary-button"
+                  disabled={userPage <= 1 || loading}
+                  onClick={() => onUserPageChange(userPage - 1)}
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  className="portal-secondary-button"
+                  disabled={userPage >= usersPage.total_pages || loading}
+                  onClick={() => onUserPageChange(userPage + 1)}
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section className="portal-card">
+            <div className="portal-section-header">
+              <h2>Verified Provider Listings ({listings.length})</h2>
+            </div>
+            {listings.length === 0 ? (
+              <p className="portal-empty-state">No provider listings yet.</p>
+            ) : (
+              <div className="portal-listing-stack">
+                {listings.map((provider) => (
+                  <article className="portal-listing-row" key={provider.id}>
+                    <div>
+                      <strong>{provider.name}</strong>
+                      <div className="portal-cell-sub">
+                        {provider.city}, {provider.state} {provider.postal_code} ·{" "}
+                        {provider.provider_type.replaceAll("_", " ")}
+                      </div>
+                    </div>
+                    <div className="portal-table-actions">
+                      <span className={`status-tag status-${provider.verification_status}`}>
+                        {provider.is_active ? "Active" : "Inactive"}
+                      </span>
+                      {provider.is_active && onDeactivateProvider ? (
+                        <button
+                          type="button"
+                          className="portal-danger"
+                          onClick={() => onDeactivateProvider(provider.id)}
+                        >
+                          Deactivate
+                        </button>
+                      ) : null}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        </section>
+      </main>
+    </div>
+  );
+}
+
+const emptyPage = <T,>(): PaginatedResponse<T> => ({
+  items: [],
+  total: 0,
+  page: 1,
+  page_size: 20,
+  total_pages: 1,
+});
+
+export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
+  const auth = useAuthSession();
+  const publicDemo = isPublicDemoMode();
+  const hasAdminRole = auth.roles.includes("admin") || auth.roles.includes("operator");
+  const isAuthorized = auth.authenticated && hasAdminRole;
+
+  const [days, setDays] = useState(30);
+  const [analyticsStatusFilter, setAnalyticsStatusFilter] = useState<AnalyticsStatusFilter>("all");
+  const [appStatusFilter, setAppStatusFilter] = useState("pending_review");
+  const [appSearch, setAppSearch] = useState("");
+  const [appPage, setAppPage] = useState(1);
+  const [referralStatusFilter, setReferralStatusFilter] = useState("all");
+  const [referralProviderFilter, setReferralProviderFilter] = useState("");
+  const [referralPage, setReferralPage] = useState(1);
+  const [userRoleFilter, setUserRoleFilter] = useState("all");
+  const [userPage, setUserPage] = useState(1);
+
+  const [dashboard, setDashboard] = useState<AdminDashboardData | null>(null);
+  const [analytics, setAnalytics] = useState<AdminAnalytics | null>(null);
+  const [applicationsPage, setApplicationsPage] = useState<PaginatedResponse<ProviderApplication>>(emptyPage);
+  const [referralsPage, setReferralsPage] = useState<PaginatedResponse<ReferralQueueItem>>(emptyPage);
+  const [usersPage, setUsersPage] = useState<PaginatedResponse<AdminUser>>(emptyPage);
+  const [listings, setListings] = useState<ProviderListing[]>([]);
+
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [savingApplicationId, setSavingApplicationId] = useState<string | null>(null);
+  const [reviewModal, setReviewModal] = useState<AdminReviewModalState>(null);
+  const [detailApplication, setDetailApplication] = useState<ProviderApplication | null>(null);
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [
+        summary,
+        series,
+        appsResult,
+        refsResult,
+        usersResult,
+        providersResult,
+      ] = await Promise.all([
+        getAdminDashboard(auth.getAccessToken, days),
+        getAdminAnalytics(auth.getAccessToken, days),
+        getAdminProviderApplicationsPage(auth.getAccessToken, {
+          status: appStatusFilter,
+          q: appSearch,
+          page: appPage,
+        }),
+        getAdminReferralsPage(auth.getAccessToken, {
+          status: referralStatusFilter,
+          provider_id: referralProviderFilter,
+          page: referralPage,
+        }),
+        getAdminUsersPage(auth.getAccessToken, {
+          role: userRoleFilter,
+          page: userPage,
+        }),
+        getAdminProviders(auth.getAccessToken),
+      ]);
+      setDashboard(summary);
+      setAnalytics(series);
+      setApplicationsPage(appsResult);
+      setReferralsPage(refsResult);
+      setUsersPage(usersResult);
+      setListings(providersResult);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to load admin console");
+    } finally {
+      setLoading(false);
+    }
+  }, [
+    appPage,
+    appSearch,
+    appStatusFilter,
+    auth.getAccessToken,
+    days,
+    referralPage,
+    referralProviderFilter,
+    referralStatusFilter,
+    userPage,
+    userRoleFilter,
+  ]);
+
+  useEffect(() => {
+    if (!isAuthorized) {
+      return;
+    }
+    void loadAll();
+  }, [isAuthorized, loadAll]);
+
+  const { liveStatus, lastUpdated, markUpdated } = useLiveEvents({
+    enabled: isAuthorized,
+    getAccessToken: auth.getAccessToken,
+    onPoll: loadAll,
+    onEvent: (event) => {
+      if (event.type === "application_submitted") {
+        setNotice("New provider application received.");
+      } else if (event.type === "application_decided") {
+        setNotice("Provider application updated.");
+      } else if (event.type === "referral_created" || event.type === "referral_responded") {
+        setNotice("Referral queue updated.");
+      }
+      void loadAll();
+    },
+  });
+
+  async function handleRefresh() {
+    await loadAll();
+    markUpdated();
+  }
+
+  async function handleOpenDetail(application: ProviderApplication) {
+    setDetailApplication(application);
+    try {
+      const fresh = await getAdminProviderApplicationDetail(application.id, auth.getAccessToken);
+      setDetailApplication(fresh);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to load application detail");
+    }
+  }
+
+  async function handleConfirmReview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!reviewModal) {
+      return;
+    }
+    const { application, decision, notes } = reviewModal;
+    if (decision === "reject" && notes.trim().length < 3) {
+      setError("A rejection reason of at least 3 characters is required.");
+      return;
+    }
+
+    const previousPage = applicationsPage;
+    setSavingApplicationId(application.id);
+    setError(null);
+    setReviewModal(null);
+
+    // Optimistically reflect the decision and rollback if API fails
+    setApplicationsPage((current) => ({
+      ...current,
+      items:
+        appStatusFilter === "pending_review"
+          ? current.items.filter((item) => item.id !== application.id)
+          : current.items.map((item) =>
+              item.id === application.id
+                ? {
+                    ...item,
+                    status: decision === "approve" ? "approved" : "rejected",
+                    rejection_reason: decision === "reject" ? notes.trim() : null,
+                  }
+                : item,
+            ),
+    }));
+
+    try {
+      await reviewProviderApplication(application.id, decision, notes.trim(), auth.getAccessToken);
+      setNotice(
+        decision === "approve"
+          ? `Approved ${application.organization_name} and notified applicant.`
+          : `Rejected ${application.organization_name}.`,
+      );
+      await loadAll();
+      markUpdated();
+    } catch (cause) {
+      setApplicationsPage(previousPage);
+      setError(cause instanceof Error ? cause.message : "Unable to save decision");
+    } finally {
+      setSavingApplicationId(null);
+    }
+  }
+
+  async function handleDeactivateProvider(providerId: string) {
+    setError(null);
+    try {
+      await deactivateProvider(providerId, "Deactivated by administrator", auth.getAccessToken);
+      setNotice("Provider listing deactivated.");
+      await loadAll();
+      markUpdated();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to deactivate provider");
+    }
+  }
+
+  if (auth.accountLoading || !auth.authenticated) {
+    return (
+      <div className="portal-shell">
+        <PortalHeader title="Admin Console" description="Sign in with an administrator account." onBack={onBack} />
+        <main className="portal-main">
+          {auth.accountLoading ? (
+            <section className="portal-card">
+              <p>Loading administrator session…</p>
+            </section>
+          ) : (
+            <SignInPrompt
+              title="Sign in to view the admin console"
+              body="Sign in with your administrator credentials to manage provider applications and live referral analytics."
+            />
+          )}
+        </main>
+      </div>
+    );
+  }
+
+  if (!hasAdminRole) {
+    return (
+      <div className="portal-shell">
+        <PortalHeader title="Admin Console" description="Administrator access required." onBack={onBack} />
+        <main className="portal-main">
+          <NoAccessPrompt title="Administrator access required" role="admin" onBack={onBack} />
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <AdminDashboardView
+        onBack={onBack}
+        userName={auth.userName ?? "Admin"}
+        onLogout={() => void auth.logout()}
+        days={days}
+        onDaysChange={setDays}
+        analyticsStatusFilter={analyticsStatusFilter}
+        onAnalyticsStatusFilterChange={setAnalyticsStatusFilter}
+        appStatusFilter={appStatusFilter}
+        onAppStatusFilterChange={(value) => {
+          setAppStatusFilter(value);
+          setAppPage(1);
+        }}
+        appSearch={appSearch}
+        onAppSearchChange={(value) => {
+          setAppSearch(value);
+          setAppPage(1);
+        }}
+        appPage={appPage}
+        onAppPageChange={setAppPage}
+        referralStatusFilter={referralStatusFilter}
+        onReferralStatusFilterChange={(value) => {
+          setReferralStatusFilter(value);
+          setReferralPage(1);
+        }}
+        referralProviderFilter={referralProviderFilter}
+        onReferralProviderFilterChange={(value) => {
+          setReferralProviderFilter(value);
+          setReferralPage(1);
+        }}
+        referralPage={referralPage}
+        onReferralPageChange={setReferralPage}
+        userRoleFilter={userRoleFilter}
+        onUserRoleFilterChange={(value) => {
+          setUserRoleFilter(value);
+          setUserPage(1);
+        }}
+        userPage={userPage}
+        onUserPageChange={setUserPage}
+        onRefresh={() => void handleRefresh()}
+        onOpenDetail={(application) => void handleOpenDetail(application)}
+        onStartReview={(application, decision) =>
+          setReviewModal({
+            application,
+            decision,
+            notes: "",
+          })
+        }
+        onDeactivateProvider={(providerId) => void handleDeactivateProvider(providerId)}
+        liveStatus={liveStatus}
+        lastUpdated={lastUpdated}
+        savingApplicationId={savingApplicationId}
+        loading={loading}
+        error={error}
+        notice={notice}
+        publicDemo={publicDemo}
+        dashboard={dashboard}
+        analytics={analytics}
+        applicationsPage={applicationsPage}
+        referralsPage={referralsPage}
+        usersPage={usersPage}
+        listings={listings}
+        headerMeta={<NotificationBell />}
+      />
+
+      {reviewModal ? (
+        <div className="portal-modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm application review">
+          <form className="portal-modal-card" onSubmit={(event) => void handleConfirmReview(event)}>
+            <h3>
+              {reviewModal.decision === "approve"
+                ? `Approve ${reviewModal.application.organization_name}?`
+                : `Reject ${reviewModal.application.organization_name}?`}
+            </h3>
+            <p className="portal-muted">
+              {reviewModal.decision === "approve"
+                ? "This creates or activates a verified provider profile, promotes the user role to provider, records an audit log entry, and notifies the applicant immediately."
+                : "Rejecting notifies the provider applicant with the reason below so they can correct and resubmit."}
+            </p>
+            <label>
+              {reviewModal.decision === "approve"
+                ? "Verification note (optional)"
+                : "Rejection reason (required)"}
+              <textarea
+                rows={3}
+                required={reviewModal.decision === "reject"}
+                placeholder={
+                  reviewModal.decision === "reject"
+                    ? "Explain what needs to be fixed before reapplying…"
+                    : "Optional internal approval verification note"
+                }
+                value={reviewModal.notes}
+                onChange={(event) =>
+                  setReviewModal((current) =>
+                    current ? { ...current, notes: event.target.value } : null,
+                  )
+                }
+              />
+            </label>
+            <div className="portal-modal-actions">
+              <button
+                type="button"
+                className="portal-secondary-button"
+                onClick={() => setReviewModal(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className={reviewModal.decision === "approve" ? "portal-primary" : "portal-danger"}
+                disabled={
+                  reviewModal.decision === "reject" && reviewModal.notes.trim().length < 3
+                }
+              >
+                {reviewModal.decision === "approve" ? "Confirm Approval" : "Confirm Rejection"}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+
+      {detailApplication ? (
+        <div className="portal-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Application details">
+          <aside className="portal-drawer-card">
+            <div className="portal-section-header">
+              <div>
+                <h3>{detailApplication.organization_name}</h3>
+                <span className={`status-tag status-${detailApplication.status}`}>
+                  {detailApplication.status.replaceAll("_", " ")}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="portal-secondary-button"
+                onClick={() => setDetailApplication(null)}
+              >
+                Close
+              </button>
+            </div>
+            <dl className="portal-detail-grid">
+              <dt>Contact</dt>
+              <dd>
+                {detailApplication.contact_name} ({detailApplication.contact_email},{" "}
+                {detailApplication.contact_phone})
+              </dd>
+              <dt>Registration</dt>
+              <dd>
+                {detailApplication.license_number} — {detailApplication.license_authority}
+              </dd>
+              <dt>Address</dt>
+              <dd>
+                {detailApplication.profile.address.street}, {detailApplication.profile.address.city},{" "}
+                {detailApplication.profile.address.state} {detailApplication.profile.address.postal_code}
+              </dd>
+              <dt>Service Radius & Pricing</dt>
+              <dd>
+                {detailApplication.profile.service_area_km} km · ₹
+                {detailApplication.profile.pricing.monthly_min.toLocaleString()}–₹
+                {detailApplication.profile.pricing.monthly_max.toLocaleString()}
+              </dd>
+              <dt>Languages</dt>
+              <dd>{detailApplication.profile.languages.join(", ") || "—"}</dd>
+              <dt>Submitted</dt>
+              <dd>{formatDateTime(detailApplication.created_at)}</dd>
+              {detailApplication.reviewed_at ? (
+                <>
+                  <dt>Reviewed</dt>
+                  <dd>{formatDateTime(detailApplication.reviewed_at)}</dd>
+                </>
+              ) : null}
+              {detailApplication.rejection_reason ? (
+                <>
+                  <dt>Rejection reason</dt>
+                  <dd>{detailApplication.rejection_reason}</dd>
+                </>
+              ) : null}
+            </dl>
+          </aside>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+export default AdminDashboardPage;

@@ -23,7 +23,7 @@ import {
 import "./AuthModal.css";
 
 type AuthMode = "login" | "signup";
-type SignupRole = "patient" | "provider_applicant";
+type SignupRole = "provider_applicant";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Unable to authenticate";
@@ -32,18 +32,14 @@ function errorMessage(error: unknown): string {
 function AuthModal({
   open,
   mode,
-  role,
   onModeChange,
-  onRoleChange,
   onClose,
   onSubmitLogin,
   onSubmitSignup,
 }: {
   open: boolean;
   mode: AuthMode;
-  role: SignupRole;
   onModeChange: (mode: AuthMode) => void;
-  onRoleChange: (role: SignupRole) => void;
   onClose: () => void;
   onSubmitLogin: (email: string, password: string) => Promise<void>;
   onSubmitSignup: (
@@ -85,7 +81,7 @@ function AuthModal({
     setError(null);
     try {
       if (mode === "signup") {
-        await onSubmitSignup(email, password, fullName, role);
+        await onSubmitSignup(email, password, fullName, "provider_applicant");
       } else {
         await onSubmitLogin(email, password);
       }
@@ -115,9 +111,9 @@ function AuthModal({
       >
         <div className="auth-modal-header">
           <div>
-            <p className="auth-modal-kicker">ZENKAI ACCOUNT</p>
+            <p className="auth-modal-kicker">ZENKAI PORTAL ACCESS</p>
             <h2 id="zenkai-auth-title">
-              {mode === "signup" ? "Create your account" : "Sign in to Zenkai"}
+              {mode === "signup" ? "Create provider account" : "Sign in to Zenkai"}
             </h2>
           </div>
           <button
@@ -153,50 +149,28 @@ function AuthModal({
               onModeChange("signup");
             }}
           >
-            Create account
+            Create provider account
           </button>
         </div>
 
         <form className="auth-modal-form" onSubmit={(event) => void handleSubmit(event)}>
           {mode === "signup" ? (
             <>
+              <p className="auth-modal-subtitle">
+                Public registration is for care-provider organizations joining the Zenkai network.
+              </p>
               <label>
-                Full name
+                Contact / organization representative name
                 <input
                   type="text"
                   required
                   minLength={2}
                   maxLength={255}
-                  placeholder="Asha Patil"
+                  placeholder="Dr. Meera Joshi"
                   value={fullName}
                   onChange={(event) => setFullName(event.target.value)}
                 />
               </label>
-              <div className="auth-role-picker">
-                <span>I am signing up as</span>
-                <div className="auth-role-options" role="radiogroup" aria-label="Account type">
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={role === "patient"}
-                    className={`auth-role-option${role === "patient" ? " active" : ""}`}
-                    onClick={() => onRoleChange("patient")}
-                  >
-                    <strong>Patient / Family</strong>
-                    <span>Looking for elder care</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={role === "provider_applicant"}
-                    className={`auth-role-option${role === "provider_applicant" ? " active" : ""}`}
-                    onClick={() => onRoleChange("provider_applicant")}
-                  >
-                    <strong>Care Provider</strong>
-                    <span>Register care organization</span>
-                  </button>
-                </div>
-              </div>
             </>
           ) : null}
 
@@ -206,7 +180,7 @@ function AuthModal({
               type="email"
               required
               autoComplete="email"
-              placeholder="name@example.in"
+              placeholder="name@organization.in"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
             />
@@ -234,18 +208,13 @@ function AuthModal({
           <button type="submit" className="auth-modal-submit" disabled={submitting}>
             {submitting
               ? mode === "signup"
-                ? "Creating account…"
+                ? "Creating provider account…"
                 : "Signing in…"
               : mode === "signup"
-                ? "Create account"
+                ? "Create provider account"
                 : "Log in"}
           </button>
         </form>
-
-        <p className="auth-modal-note">
-          Sessions use HTTP-only cookies. Staff and admin accounts must be provisioned by an
-          administrator.
-        </p>
       </div>
     </div>
   );
@@ -259,7 +228,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [accountError, setAccountError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<AuthMode>("login");
-  const [modalRole, setModalRole] = useState<SignupRole>("patient");
 
   const resolvePendingAuth = useCallback(() => {
     const resolver = pendingAuthResolveRef.current;
@@ -285,6 +253,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAccountError(errorMessage(error));
     } finally {
       setLoading(false);
+    }
+  }, []);
+
+  const refreshSession = useCallback(async () => {
+    try {
+      const restored = await fetchAuthMe();
+      if (restored) {
+        tokenRef.current = tokenRef.current ?? COOKIE_AUTH_TOKEN;
+        setAccount(restored);
+      }
+    } catch {
+      // Preserve active UI session until explicit 401 expiry.
     }
   }, []);
 
@@ -353,7 +333,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
       setModalMode(options.screenHint === "signup" ? "signup" : "login");
-      setModalRole(options.role ?? "patient");
       setModalOpen(true);
       await new Promise<void>((resolve) => {
         pendingAuthResolveRef.current = resolve;
@@ -374,7 +353,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
       setModalMode("signup");
-      setModalRole("patient");
       setModalOpen(true);
       await new Promise<void>((resolve) => {
         pendingAuthResolveRef.current = resolve;
@@ -410,6 +388,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         accountLoading: loading,
         accountError,
         getAccessToken,
+        refreshSession,
         login,
         signup,
         logout,
@@ -419,9 +398,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       <AuthModal
         open={modalOpen}
         mode={modalMode}
-        role={modalRole}
         onModeChange={setModalMode}
-        onRoleChange={setModalRole}
         onClose={closeModal}
         onSubmitLogin={performLogin}
         onSubmitSignup={performSignup}
