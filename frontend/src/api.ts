@@ -56,6 +56,7 @@ export type SessionDetail = {
     status: string;
   };
   contact_verified: boolean;
+  requires_phone_verification?: boolean;
 };
 
 export type OperatorSession = {

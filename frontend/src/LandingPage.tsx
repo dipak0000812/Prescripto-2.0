@@ -52,7 +52,7 @@ const challenges = [
   },
 ];
 
-const getSteps = (publicDemo: boolean) => [
+const getSteps = () => [
   {
     title: "Speak or Type Naturally",
     description:
@@ -60,22 +60,20 @@ const getSteps = (publicDemo: boolean) => [
     color: "#2563eb",
   },
   {
-    title: publicDemo ? "Care guidance & sample matching" : "Care guidance & verified matching",
-    description: publicDemo
-      ? "The app suggests a care category and ranks sample providers using care needs, location, budget, and preferences."
-      : "The app suggests a care category and ranks verified providers using care needs, location, budget, and preferences.",
+    title: "Care guidance & verified matching",
+    description:
+      "The app suggests a care category and ranks verified providers using care needs, location, budget, and preferences.",
     color: "#8b5cf6",
   },
   {
     title: "Consent-led next steps",
-    description: publicDemo
-      ? "Evaluation mode records a simulated request. In live deployments, a consented request receives a tracking code for live provider updates."
-      : "Sign in as a patient when selecting a verified provider, receive a permanent request ID, and follow coordinator and provider updates live.",
+    description:
+      "Sign in as a patient when selecting a verified provider, receive a permanent request ID, and follow coordinator and provider updates live.",
     color: "#f97316",
   },
 ];
 
-const getInnovations = (publicDemo: boolean) => [
+const getInnovations = () => [
   {
     title: "Conversational Intake Agent",
     description: "A guided conversation collects care and contact details step by step.",
@@ -104,10 +102,8 @@ const getInnovations = (publicDemo: boolean) => [
   },
   {
     title: "Transparent ₹ Budgeting",
-    description: publicDemo
-      ? "Compare listed sample price ranges with the family's stated monthly budget."
-      : "Compare transparent monthly provider fee ranges with your family budget.",
-    tag: publicDemo ? "INR sample price ranges" : "INR pricing visibility",
+    description: "Compare transparent monthly provider fee ranges with your family budget.",
+    tag: "INR pricing visibility",
     color: "blue",
   },
   {
@@ -213,8 +209,8 @@ export function LandingPage({
 }: LandingPageProps) {
   const [scrolled, setScrolled] = useState(false);
   const [previewTab, setPreviewTab] = useState("Intake");
-  const steps = getSteps(publicDemo);
-  const innovations = getInnovations(publicDemo);
+  const steps = getSteps();
+  const innovations = getInnovations();
 
   useEffect(() => {
     const updateScroll = () => setScrolled(window.scrollY > 12);
@@ -347,14 +343,6 @@ export function LandingPage({
                 conversation, check real provider availability, and track requests anytime.
               </p>
             </Reveal>
-            {publicDemo ? (
-              <Reveal delay={125}>
-                <p className="deployment-note" role="note">
-                  Simulated data: Evaluation deployments may process messages with a hosted AI
-                  provider. Use only fictional details; provider listings and referrals are simulated.
-                </p>
-              </Reveal>
-            ) : null}
             <Reveal delay={160}>
               <div className="hero-actions">
                 <button type="button" className="button-primary" onClick={onStartCare}>
@@ -426,7 +414,7 @@ export function LandingPage({
                   ))}
                 </div>
                 <span className="local-badge">
-                  <span /> {publicDemo ? "ILLUSTRATIVE DEMO" : "LIVE WORKFLOW"}
+                  <span /> LIVE WORKFLOW
                 </span>
               </div>
               <div className="browser-bar">
@@ -461,8 +449,8 @@ export function LandingPage({
                   <div className="privacy-note">
                     <span>✦</span>
                     <div>
-                      <strong>{publicDemo ? "Demo scenario" : "Consent protected"}</strong>
-                      <small>{publicDemo ? "Fictional details" : "Code-based tracking"}</small>
+                      <strong>Consent protected</strong>
+                      <small>Code-based tracking</small>
                     </div>
                   </div>
                 </aside>
@@ -479,7 +467,7 @@ export function LandingPage({
                       </h3>
                     </div>
                     <span className="demo-status">
-                      <i /> {publicDemo ? "SAMPLE VIEW" : "DIRECT HANDOFF"}
+                      <i /> DIRECT HANDOFF
                     </span>
                   </div>
                   {previewTab === "Intake" ? (
@@ -494,9 +482,7 @@ export function LandingPage({
                       <div className="case-card">
                         <div className="case-card-heading">
                           <span>CARE SUMMARY</span>
-                          <span className="case-tag">
-                            {publicDemo ? "DEMO PROFILE" : "STRUCTURED INTAKE"}
-                          </span>
+                          <span className="case-tag">STRUCTURED INTAKE</span>
                         </div>
                         <div className="case-details">
                           <div>
@@ -518,12 +504,8 @@ export function LandingPage({
                         </div>
                         <div className="match-summary">
                           <span className="match-check">✓</span>
-                          <strong>{publicDemo ? "Sample listings ranked" : "Verified directory matching"}</strong>
-                          <small>
-                            {publicDemo
-                              ? "Demo data — no real provider contacted"
-                              : "Consented requests receive a live ZNK tracking code"}
-                          </small>
+                          <strong>Verified directory matching</strong>
+                          <small>Consented requests receive a live ZNK tracking code</small>
                         </div>
                       </div>
                     </>
@@ -552,9 +534,7 @@ export function LandingPage({
                         Once you confirm consent, your request reaches the provider&apos;s live
                         dashboard and you get a tracking code to monitor every update.
                       </p>
-                      <span>
-                        {publicDemo ? "SIMULATED REFERRAL · EVALUATION MODE" : "REAL-TIME TRACKING CODE"}
-                      </span>
+                      <span>REAL-TIME TRACKING CODE</span>
                     </div>
                   )}
                   <div className="preview-composer">
@@ -570,9 +550,8 @@ export function LandingPage({
               <span />
             </div>
             <p className="preview-caption">
-              {publicDemo
-                ? "Evaluation preview with simulated fixtures."
-                : "Families complete intake without registration; care agencies manage verification and requests from the Provider Dashboard."}
+              Families complete intake without registration; care agencies manage verification and
+              requests from the Provider Dashboard.
             </p>
           </Reveal>
         </section>
@@ -754,9 +733,7 @@ export function LandingPage({
               <span>Zenkai</span>
             </a>
             <p>
-              {publicDemo
-                ? "Elder-care navigation evaluation with simulated provider matching."
-                : "Elder-care navigation with verified provider onboarding and code-based tracking."}
+              Elder-care navigation with verified provider onboarding and code-based tracking.
             </p>
           </div>
           <div className="footer-links">

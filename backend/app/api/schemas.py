@@ -110,6 +110,7 @@ class SessionDetailResponse(BaseModel):
     care_recommendation: dict | None = None
     referral: dict | None = None
     contact_verified: bool = False
+    requires_phone_verification: bool = False
 
 
 class OperatorSessionResponse(BaseModel):

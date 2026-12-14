@@ -416,7 +416,11 @@ def create_care_request(
         patient_email=resolved_email,
         status=target_status,
         share_consent_at=now,
-        contact_verified_at=now if not settings.is_real_deployment else None,
+        contact_verified_at=(
+            now
+            if (not settings.is_real_deployment or not settings.phone_verification_required)
+            else None
+        ),
         validation_snapshot={
             "patient_name": payload.patient_name,
             "patient_phone": payload.patient_phone,

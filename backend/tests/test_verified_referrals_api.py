@@ -654,3 +654,40 @@ def test_local_guest_confirmation_is_real_when_not_in_demo_mode(client) -> None:
         referral = db.query(ReferralRecordORM).filter_by(session_id=session_id).one()
         assert referral.family_auth0_subject is None
         assert referral.tracking_code == submitted.json()["tracking_code"]
+
+
+def test_live_deployment_mode_submits_real_referral_without_twilio_and_exposes_session_flag(
+    client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    test_client, session_factory = client
+    session_id = test_client.post("/sessions").json()["session_id"]
+    _insert_verified_match(session_factory, session_id)
+
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("ZENKAI_DEPLOYMENT_MODE", "live")
+    monkeypatch.setenv("PUBLIC_DEMO_MODE", "false")
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.delenv("TWILIO_ACCOUNT_SID", raising=False)
+    monkeypatch.delenv("TWILIO_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("TWILIO_VERIFY_SERVICE_SID", raising=False)
+    clear_settings_cache()
+
+    detail = test_client.get(f"/sessions/{session_id}")
+    assert detail.status_code == 200
+    assert detail.json()["requires_phone_verification"] is False
+
+    selected = test_client.post(
+        f"/sessions/{session_id}/select-provider",
+        json={"provider_id": "verified-provider"},
+    )
+    assert selected.status_code == 200
+
+    submitted = test_client.post(
+        f"/sessions/{session_id}/confirm-referral",
+        json={"share_consent": True, "send_directly": True},
+    )
+    assert submitted.status_code == 200
+    assert submitted.json()["status"] == "pending_provider_response"
+    assert submitted.json()["tracking_code"]

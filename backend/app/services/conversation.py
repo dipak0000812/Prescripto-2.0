@@ -53,7 +53,7 @@ from app.services.response_generation import (
     stream_assistant_reply,
     stream_text_chunks,
 )
-from app.services.tracking import generate_unique_tracking_code
+from app.services.tracking import generate_unique_request_code, generate_unique_tracking_code
 
 
 @dataclass
@@ -618,6 +618,7 @@ def confirm_referral(
     is_production: bool,
     is_demo: bool,
     family_subject: str | None,
+    require_contact_verification: bool | None = None,
 ) -> dict:
     session = db.get(SessionRecord, session_id)
     if session is None:
@@ -629,7 +630,10 @@ def confirm_referral(
         raise ValueError("Consent to store information is required")
     if not share_consent:
         raise ValueError("Consent to share information with this provider is required")
-    if is_production and not contact_verified:
+    must_verify_phone = (
+        is_production if require_contact_verification is None else require_contact_verification
+    )
+    if must_verify_phone and not contact_verified:
         raise ValueError("Verify the contact phone before submitting a referral")
 
     referral = db.query(ReferralRecordORM).filter_by(session_id=session_id).one_or_none()
@@ -657,9 +661,11 @@ def confirm_referral(
     real_referral_allowed = not is_demo and (
         is_production or provider.verification_status == "verified"
     )
+    if real_referral_allowed and not referral.request_code:
+        referral.request_code = generate_unique_request_code(db)
     if contact_verified:
         referral.contact_verified_at = session.phone_verified_at or now
-    elif real_referral_allowed and not is_production:
+    elif real_referral_allowed and not must_verify_phone:
         referral.contact_verified_at = now
     else:
         referral.contact_verified_at = None

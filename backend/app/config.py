@@ -108,7 +108,12 @@ class Settings(BaseSettings):
         return self.app_env.strip().lower() in {
             "production",
             "staging",
-        } or self.zenkai_deployment_mode.strip().lower() in {"evaluation", "staging", "production"}
+        } or self.zenkai_deployment_mode.strip().lower() in {
+            "evaluation",
+            "live",
+            "staging",
+            "production",
+        }
 
     @property
     def is_real_deployment(self) -> bool:
@@ -116,6 +121,13 @@ class Settings(BaseSettings):
             self.is_deployed
             and not self.public_demo_mode
             and self.zenkai_deployment_mode.strip().lower() != "evaluation"
+        )
+
+    @property
+    def phone_verification_required(self) -> bool:
+        return self.is_real_deployment and (
+            self.zenkai_deployment_mode.strip().lower() != "live"
+            or self.twilio_verification_configured
         )
 
     @property
@@ -150,15 +162,15 @@ class Settings(BaseSettings):
         production_like = self.app_env.strip().lower() in {
             "production",
             "staging",
-        } or deployment_mode in {"evaluation", "staging", "production"}
+        } or deployment_mode in {"evaluation", "live", "staging", "production"}
         if not production_like:
             return
         missing: list[str] = []
-        if deployment_mode not in {"evaluation", "staging", "production"}:
-            missing.append("ZENKAI_DEPLOYMENT_MODE=evaluation, staging, or production")
+        if deployment_mode not in {"evaluation", "live", "staging", "production"}:
+            missing.append("ZENKAI_DEPLOYMENT_MODE=evaluation, live, staging, or production")
         elif deployment_mode == "evaluation" and not self.public_demo_mode:
             missing.append("PUBLIC_DEMO_MODE=true for evaluation deployments")
-        elif deployment_mode in {"staging", "production"} and self.public_demo_mode:
+        elif deployment_mode in {"live", "staging", "production"} and self.public_demo_mode:
             missing.append("PUBLIC_DEMO_MODE=false outside the evaluation deployment")
         if not self.auth_configured:
             missing.append("JWT_SECRET or AUTH0_DOMAIN and AUTH0_AUDIENCE")
@@ -171,14 +183,24 @@ class Settings(BaseSettings):
                 missing.append("LLM_PROVIDER=groq and GROQ_API_KEY for evaluation demo mode")
             if not self.seed_demo_providers:
                 missing.append("SEED_DEMO_PROVIDERS=true for evaluation demo mode")
+        elif deployment_mode == "live":
+            provider = self.inference_provider.strip().lower()
+            has_groq = provider == "groq" and bool(self.groq_api_key.strip())
+            has_ollama = provider == "ollama" and self.enable_ollama
+            if not (has_groq or has_ollama):
+                missing.append(
+                    "LLM_PROVIDER=groq with GROQ_API_KEY, "
+                    "or LLM_PROVIDER=ollama with ENABLE_OLLAMA=true"
+                )
         elif self.inference_provider.strip().lower() != "ollama" or not self.enable_ollama:
             missing.append("LLM_PROVIDER=ollama and ENABLE_OLLAMA=true")
-        if not self.public_demo_mode and not self.twilio_verification_configured:
-            missing.append("Twilio Verify credentials and TWILIO_VERIFY_SERVICE_SID")
-        if not self.public_demo_mode and not self.family_profile_encryption_configured:
-            missing.append("FAMILY_PROFILE_ENCRYPTION_KEY")
-        if not self.public_demo_mode and not self.enable_email_notifications:
-            missing.append("ENABLE_EMAIL_NOTIFICATIONS=true")
+        if deployment_mode != "live":
+            if not self.public_demo_mode and not self.twilio_verification_configured:
+                missing.append("Twilio Verify credentials and TWILIO_VERIFY_SERVICE_SID")
+            if not self.public_demo_mode and not self.family_profile_encryption_configured:
+                missing.append("FAMILY_PROFILE_ENCRYPTION_KEY")
+            if not self.public_demo_mode and not self.enable_email_notifications:
+                missing.append("ENABLE_EMAIL_NOTIFICATIONS=true")
         if not self.public_demo_mode and self.enable_email_notifications:
             if not self.resend_api_key.strip():
                 missing.append("RESEND_API_KEY")

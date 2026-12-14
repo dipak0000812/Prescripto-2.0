@@ -109,6 +109,8 @@ function App() {
   const [demoRunning, setDemoRunning] = useState(false);
   const [liveUserTranscript, setLiveUserTranscript] = useState<string | null>(null);
 
+  const [requirePhoneVerification, setRequirePhoneVerification] = useState(false);
+
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const micEnabledRef = useRef(false);
   const runDemoOnWorkspaceOpenRef = useRef(false);
@@ -118,8 +120,7 @@ function App() {
   const speechSupported = useMemo(() => isSpeechSupported(), []);
   const micSupported = useMemo(() => isMicSupported(), []);
   const publicDemo = useMemo(() => isPublicDemoMode(), []);
-  const simulatedReferral = publicDemo || referralStatus === "mock_complete";
-  const requirePhoneVerification = import.meta.env.PROD && !publicDemo;
+  const simulatedReferral = referralStatus === "mock_complete";
 
   const navigateTo = useCallback(
     (
@@ -253,6 +254,7 @@ function App() {
     }
     setSelectedProviderId(detail.referral?.provider_id ?? null);
     setContactVerified(detail.contact_verified);
+    setRequirePhoneVerification(Boolean(detail.requires_phone_verification));
   }
 
   async function sendUserMessage(
@@ -918,14 +920,7 @@ function App() {
         </div>
       </header>
 
-      {publicDemo ? (
-        <div className="demo-banner" role="note">
-          <strong>Simulated data:</strong> Evaluation mode is active. Providers shown are fictional
-          demo entries and referrals are simulated.
-        </div>
-      ) : null}
-      {!publicDemo ? (
-        <details className="privacy-disclosure">
+      <details className="privacy-disclosure">
           <summary>How Zenkai handles your information</summary>
           <p>
             Care details are processed with your consent to match verified care agencies. After you
@@ -935,7 +930,6 @@ function App() {
             in an emergency.
           </p>
         </details>
-      ) : null}
 
       <main className="layout">
         <section className="chat-panel">
@@ -1032,12 +1026,6 @@ function App() {
           {matches.length > 0 ? (
             <section className="info-card">
               <h2>Provider matches</h2>
-              {publicDemo ? (
-                <p className="demo-simulation-note">
-                  Selecting a provider records a <strong>simulated</strong> referral for demo
-                  purposes only—no real provider is contacted.
-                </p>
-              ) : null}
               <div className="provider-list">
                 {matches.map((match) => (
                   <article key={match.provider_id} className="provider-card">
@@ -1123,9 +1111,8 @@ function App() {
               <p className="portal-kicker">YOUR CHOICE · YOUR CONSENT</p>
               <h2>Request care from your selected provider</h2>
               <p>
-                {publicDemo
-                  ? "Demo only: recording this choice does not contact real staff or a provider."
-                  : "Your request goes to the selected provider's dashboard after you confirm consent below, and you will receive a tracking code."}
+                Your request goes to the selected provider&apos;s dashboard after you confirm
+                consent below, and you will receive a tracking code.
               </p>
               {!contactVerified && requirePhoneVerification ? (
                 <div className="contact-verification">
@@ -1184,7 +1171,7 @@ function App() {
                   }
                   onClick={() => void handleConfirmReferral(true)}
                 >
-                  {publicDemo ? "Record simulated referral" : "Send consented request to provider"}
+                  Send consented request to provider
                 </button>
                 {!publicDemo ? (
                   <button

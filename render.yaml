@@ -1,6 +1,5 @@
-# Evaluation deployment: one HTTPS origin serves both the SPA and API, avoiding
-# cross-site session-cookie issues. Synthetic providers and simulated referrals
-# are enabled only in this explicitly labeled demo mode.
+# Live deployment: one HTTPS origin serves both the SPA and API, avoiding
+# cross-site session-cookie issues, backed by real Postgres workflows and Groq.
 services:
   - type: web
     name: zenkai-evaluation
@@ -14,7 +13,7 @@ services:
       - key: APP_ENV
         value: production
       - key: ZENKAI_DEPLOYMENT_MODE
-        value: evaluation
+        value: live
       - key: LOG_LEVEL
         value: INFO
       - key: REDACT_LOGS
@@ -32,11 +31,11 @@ services:
       - key: GROQ_API_KEY
         sync: false
       - key: PUBLIC_DEMO_MODE
-        value: "true"
+        value: "false"
       - key: DEMO_MAX_MESSAGES_PER_SESSION
-        value: "20"
+        value: "50"
       - key: SEED_DEMO_PROVIDERS
-        value: "true"
+        value: "false"
       - key: ENABLE_TELEPHONY
         value: "false"
       - key: USE_ALEMBIC

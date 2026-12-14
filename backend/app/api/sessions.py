@@ -98,6 +98,7 @@ def start_session(
 def read_session(
     session_id: str,
     db: DbSession,
+    settings: SettingsDep,
     _session_access: SessionAccessDep,
 ) -> SessionDetailResponse:
     session = get_session(db, session_id)
@@ -153,6 +154,7 @@ def read_session(
             else None
         ),
         contact_verified=session.phone_verified_at is not None,
+        requires_phone_verification=settings.phone_verification_required,
     )
 
 
@@ -390,6 +392,7 @@ def submit_referral(
             is_production=is_production,
             is_demo=settings.public_demo_mode,
             family_subject=family_principal.subject if family_principal else None,
+            require_contact_verification=settings.phone_verification_required,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

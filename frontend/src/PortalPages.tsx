@@ -19,7 +19,6 @@ import type {
   ReferralQueueItem,
 } from "./api";
 import { useAuthSession } from "./authContext";
-import { isPublicDemoMode } from "./demoMode";
 import NotificationBell from "./NotificationBell";
 import type { LiveConnectionState } from "./useLiveEvents";
 import "./PortalPages.css";
@@ -237,7 +236,6 @@ export function NoAccessPrompt({
 
 export function StaffPortalPage({ onBack }: PortalPageProps) {
   const auth = useAuthSession();
-  const demoMode = isPublicDemoMode();
   const [applications, setApplications] = useState<ProviderApplication[]>([]);
   const [providers, setProviders] = useState<ProviderListing[]>([]);
   const [referrals, setReferrals] = useState<ReferralQueueItem[]>([]);
@@ -399,12 +397,6 @@ export function StaffPortalPage({ onBack }: PortalPageProps) {
         onLogout={() => void auth.logout()}
       />
       <main className="portal-content">
-        {demoMode ? (
-          <div className="portal-demo-banner" role="status">
-            <strong>Simulated data:</strong> Evaluation mode is active. Actions here simulate workflows against demo fixtures.
-          </div>
-        ) : null}
-
         {!auth.authenticated ? (
           <SignInPrompt
             title="Staff sign-in required"

@@ -34,7 +34,6 @@ import type {
 } from "./api";
 import type { AnalyticsStatusFilter } from "./AdminCharts";
 import { useAuthSession } from "./authContext";
-import { isPublicDemoMode } from "./demoMode";
 import NotificationBell from "./NotificationBell";
 import { LiveStatusBadge, NoAccessPrompt, PortalHeader, SignInPrompt } from "./PortalPages";
 import RequestTimeline from "./RequestTimeline";
@@ -85,7 +84,7 @@ export type AdminDashboardViewProps = {
   loading: boolean;
   error: string | null;
   notice?: string | null;
-  publicDemo: boolean;
+  publicDemo?: boolean;
   dashboard: AdminDashboardData | null;
   analytics: AdminAnalytics | null;
   applicationsPage: PaginatedResponse<ProviderApplication>;
@@ -166,7 +165,6 @@ export function AdminDashboardView({
   loading,
   error,
   notice,
-  publicDemo,
   dashboard,
   analytics,
   applicationsPage,
@@ -232,12 +230,6 @@ export function AdminDashboardView({
       />
 
       <main className="portal-main">
-        {publicDemo ? (
-          <div className="portal-demo-banner" role="status">
-            <strong>Simulated data:</strong> Evaluation mode is active (`PUBLIC_DEMO_MODE=true`). Non-evaluation environments disable all demo fixtures automatically.
-          </div>
-        ) : null}
-
         {notice ? (
           <div className="portal-toast-banner" role="status">
             {notice}
@@ -1051,7 +1043,6 @@ const emptyPage = <T,>(): PaginatedResponse<T> => ({
 
 export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
   const auth = useAuthSession();
-  const publicDemo = isPublicDemoMode();
   const hasAdminRole =
     auth.roles.includes("admin") || auth.permissions.includes("view:admin_dashboard");
   const isAuthorized = auth.authenticated && hasAdminRole;
@@ -1536,7 +1527,6 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
         loading={loading}
         error={error}
         notice={notice}
-        publicDemo={publicDemo}
         dashboard={dashboard}
         analytics={analytics}
         applicationsPage={applicationsPage}

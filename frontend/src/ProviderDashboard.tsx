@@ -20,7 +20,6 @@ import type {
   ProviderReferralItem,
 } from "./api";
 import { useAuthSession } from "./authContext";
-import { isPublicDemoMode } from "./demoMode";
 import NotificationBell from "./NotificationBell";
 import { LiveStatusBadge, NoAccessPrompt, PortalHeader, SignInPrompt } from "./PortalPages";
 import RequestTimeline from "./RequestTimeline";
@@ -93,7 +92,7 @@ export type ProviderDashboardViewProps = {
   onDismissToast?: () => void;
   liveStatus: LiveConnectionState;
   lastUpdated: string | null;
-  publicDemo: boolean;
+  publicDemo?: boolean;
   careRequests?: CareRequestDetail[];
   requestNotes?: Record<string, string>;
   onRequestNoteChange?: (requestId: string, note: string) => void;
@@ -127,7 +126,6 @@ export function ProviderDashboardView({
   onDismissToast,
   liveStatus,
   lastUpdated,
-  publicDemo,
   careRequests = [],
   requestNotes = {},
   onRequestNoteChange,
@@ -185,12 +183,6 @@ export function ProviderDashboardView({
       />
 
       <main className="portal-main">
-        {publicDemo ? (
-          <div className="portal-demo-banner" role="status">
-            <strong>Simulated data:</strong> Evaluation mode is active (`PUBLIC_DEMO_MODE=true`). Non-evaluation environments show live provider records only.
-          </div>
-        ) : null}
-
         {toast ? (
           <div className="portal-toast-banner" role="status">
             <span>{toast}</span>
@@ -550,7 +542,6 @@ export function ProviderDashboardView({
 
 export function ProviderDashboardPage({ onBack }: { onBack: () => void }) {
   const auth = useAuthSession();
-  const publicDemo = isPublicDemoMode();
   const hasProviderRole = auth.roles.includes("provider_applicant") || auth.roles.includes("provider");
   const isAuthorized = auth.authenticated && hasProviderRole;
 
@@ -1126,7 +1117,6 @@ export function ProviderDashboardPage({ onBack }: { onBack: () => void }) {
       onDismissToast={() => setToast(null)}
       liveStatus={liveStatus}
       lastUpdated={lastUpdated}
-      publicDemo={publicDemo}
       careRequests={careRequests}
       requestNotes={requestNotes}
       onRequestNoteChange={(requestId, note) =>

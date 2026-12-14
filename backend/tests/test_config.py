@@ -225,3 +225,50 @@ def test_staging_mode_uses_real_persistence_and_does_not_seed_demo_providers() -
     assert settings.is_real_deployment
     assert settings.secure_cookies
     assert not settings.should_seed_demo_providers
+
+
+def test_live_deployment_mode_allows_groq_without_demo_data() -> None:
+    ready = Settings(
+        _env_file=None,
+        app_env="production",
+        zenkai_deployment_mode="live",
+        database_url="postgresql+psycopg://zenkai:secret@db.example/zenkai",
+        jwt_secret="local-live-secret-key",
+        inference_provider="groq",
+        groq_api_key="test-groq-key",
+        enable_ollama=False,
+        use_alembic=True,
+        public_demo_mode=False,
+        seed_demo_providers=False,
+    )
+    ready.validate_production_settings()
+    assert ready.is_deployed
+    assert ready.is_real_deployment
+    assert ready.secure_cookies
+    assert not ready.should_seed_demo_providers
+    assert not ready.phone_verification_required
+
+
+def test_live_deployment_mode_rejects_public_demo_mode() -> None:
+    invalid = Settings(
+        _env_file=None,
+        app_env="production",
+        zenkai_deployment_mode="live",
+        public_demo_mode=True,
+    )
+    with pytest.raises(ValueError) as error:
+        invalid.validate_production_settings()
+    assert "PUBLIC_DEMO_MODE=false outside the evaluation deployment" in str(error.value)
+
+
+def test_live_deployment_mode_requires_phone_verification_only_when_twilio_configured() -> None:
+    with_twilio = Settings(
+        _env_file=None,
+        app_env="production",
+        zenkai_deployment_mode="live",
+        public_demo_mode=False,
+        twilio_account_sid="AC-test",
+        twilio_auth_token="test-token",
+        twilio_verify_service_sid="VA-test",
+    )
+    assert with_twilio.phone_verification_required

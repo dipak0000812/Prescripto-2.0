@@ -263,7 +263,7 @@ test("AdminDashboardView renders API data, empty state, error retry state, and d
     );
     assert.match(htmlEmptyAndError, /No applications yet/);
     assert.match(htmlEmptyAndError, /Retry/);
-    assert.match(htmlEmptyAndError, /Simulated data/);
+    assert.doesNotMatch(htmlEmptyAndError, /Simulated data|Evaluation mode is active/);
   } finally {
     await cleanup();
   }
@@ -385,7 +385,7 @@ test("LandingPage hides demo controls when publicDemo is false and TrackRequestV
         onLogout: () => {},
       }),
     );
-    assert.match(landingDemo, /Simulated data/);
+    assert.doesNotMatch(landingDemo, /Simulated data|Evaluation mode is active|Fictional details/);
     assert.match(landingDemo, /Watch Guided Demo/);
 
     const trackHtml = renderToStaticMarkup(
@@ -505,3 +505,23 @@ test("AdminDashboard keeps review modal open with inline error on failure and Pr
   // useLiveEvents: responsive polling fallback <= 5000ms
   assert.match(liveSource, /pollIntervalMs = [1-5]000/);
 });
+
+test("no page renders evaluation or simulated data warning banners and chat uses server phone-verification flag", async () => {
+  const sources = await Promise.all(
+    [
+      "src/App.tsx",
+      "src/LandingPage.tsx",
+      "src/PatientDashboard.tsx",
+      "src/ProviderDashboard.tsx",
+      "src/AdminDashboard.tsx",
+      "src/PortalPages.tsx",
+    ].map((file) => readFile(path.join(frontendDir, file), "utf8")),
+  );
+  const combined = sources.join("\n");
+  assert.doesNotMatch(
+    combined,
+    /Simulated data:|Evaluation mode is active|Evaluation deployments may process|no real provider is contacted|fictional demo entries/i,
+  );
+  assert.doesNotMatch(sources[0], /import\.meta\.env\.PROD && !publicDemo/);
+});
+

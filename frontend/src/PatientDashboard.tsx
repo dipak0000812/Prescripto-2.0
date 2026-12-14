@@ -20,7 +20,6 @@ import {
   type WaitlistItem,
 } from "./api";
 import { useAuthSession } from "./authContext";
-import { isPublicDemoMode } from "./demoMode";
 import NotificationBell from "./NotificationBell";
 import { LiveStatusBadge, NoAccessPrompt, PortalHeader, SignInPrompt } from "./PortalPages";
 import RequestTimeline from "./RequestTimeline";
@@ -92,7 +91,7 @@ export type PatientDashboardViewProps = {
   notice: string | null;
   toast?: string | null;
   onDismissToast?: () => void;
-  publicDemo: boolean;
+  publicDemo?: boolean;
   requests: CareRequestDetail[];
   complaints: ComplaintDetail[];
   waitlists: WaitlistItem[];
@@ -127,7 +126,6 @@ export function PatientDashboardView({
   notice,
   toast,
   onDismissToast,
-  publicDemo,
   requests,
   complaints,
   waitlists,
@@ -183,12 +181,6 @@ export function PatientDashboardView({
       />
 
       <main className="portal-main portal-content">
-        {publicDemo ? (
-          <div className="portal-demo-banner" role="status">
-            <strong>Simulated data:</strong> Evaluation mode is active (`PUBLIC_DEMO_MODE=true`). Non-evaluation environments show live requests only.
-          </div>
-        ) : null}
-
         {toast ? (
           <div className="portal-toast-banner" role="status">
             <span>{toast}</span>
@@ -541,7 +533,6 @@ export function PatientDashboard({
   onTrackCode: (code: string) => void;
 }) {
   const auth = useAuthSession();
-  const publicDemo = isPublicDemoMode();
   const hasPatientRole = isPatientIdentity({ roles: auth.roles, permissions: auth.permissions });
   const isAuthorized = auth.authenticated && hasPatientRole;
 
@@ -774,7 +765,6 @@ export function PatientDashboard({
         notice={notice}
         toast={toast}
         onDismissToast={() => setToast(null)}
-        publicDemo={publicDemo}
         requests={requests}
         complaints={complaints}
         waitlists={waitlists}
