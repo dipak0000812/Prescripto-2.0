@@ -393,9 +393,12 @@ def seed_dev(*, admin_password: str = "LocalAdmin#2026", session_factory=None) -
         ]
         for idx, (days_ago, ref_status) in enumerate(referral_plan, start=1):
             ref_id = f"seed-ref-{idx:02d}"
-            if db.get(ReferralRecordORM, ref_id) is not None:
-                continue
+            existing_ref = db.get(ReferralRecordORM, ref_id)
             created_at = now - timedelta(days=days_ago, hours=idx % 5)
+            if existing_ref is not None:
+                if existing_ref.contact_verified_at is None:
+                    existing_ref.contact_verified_at = existing_ref.created_at
+                continue
             responded_at = (
                 created_at + timedelta(hours=3)
                 if ref_status in {"provider_accepted", "provider_declined"}
@@ -455,6 +458,7 @@ def seed_dev(*, admin_password: str = "LocalAdmin#2026", session_factory=None) -
                     provider_id=approved_provider_id,
                     tracking_code=f"ZNK-SEED{idx:04d}",
                     status=ref_status,
+                    contact_verified_at=created_at,
                     share_consent_at=created_at,
                     responded_at=responded_at,
                     created_at=created_at,

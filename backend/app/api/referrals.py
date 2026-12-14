@@ -204,8 +204,8 @@ def list_referrals(
         raise HTTPException(status_code=422, detail="Invalid referral status")
 
     query = db.query(ReferralRecordORM).filter(
-        ReferralRecordORM.contact_verified_at.is_not(None),
         ReferralRecordORM.share_consent_at.is_not(None),
+        ReferralRecordORM.status != "awaiting_confirmation",
     )
     if clean_status and clean_status != "all":
         query = query.filter_by(status=clean_status)

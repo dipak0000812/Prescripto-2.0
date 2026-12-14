@@ -1,5 +1,5 @@
 from datetime import UTC, date, datetime, timedelta
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
@@ -123,8 +123,10 @@ def _parse_analytics_window(
 @router.get("/dashboard", response_model=AdminDashboardResponse)
 def get_admin_dashboard(
     db: DbSession,
-    days: Literal[7, 30, 90] = Query(default=30),
+    days: int = Query(default=30),
 ) -> AdminDashboardResponse:
+    if days not in {7, 30, 90}:
+        raise HTTPException(status_code=422, detail="days must be 7, 30, or 90")
     now = datetime.now(UTC)
     first_day = now.date() - timedelta(days=days - 1)
     cutoff_7d = now - timedelta(days=7)

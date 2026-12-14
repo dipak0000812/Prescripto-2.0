@@ -1,6 +1,7 @@
 import asyncio
 import json
 import secrets
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -12,7 +13,13 @@ from sqlalchemy.pool import StaticPool
 
 from app.config import clear_settings_cache
 from app.db.database import Base, get_db_session
-from app.db.tables import AuditLogRecordORM, ProviderRecordORM, UserRecordORM
+from app.db.tables import (
+    AuditLogRecordORM,
+    IntakeRecordORM,
+    ProviderRecordORM,
+    ReferralRecordORM,
+    UserRecordORM,
+)
 from app.demo.walkthrough import load_demo_script
 from app.main import app
 from app.security.auth import hash_password
@@ -452,3 +459,64 @@ async def test_sse_events_http_endpoint_streams_role_scoped_events(client) -> No
         assert ": connected" in body
         assert "event: application_submitted" in body
         assert "app-live-1" in body
+
+
+def test_admin_dashboard_accepts_days_query_param_and_referrals_list_consented(client) -> None:
+    test_client, session_factory = client
+    _create_admin(session_factory)
+    admin_token = _login(test_client, "admin@zenkai.care", "AdminStrongPass123")
+    headers = {"Authorization": f"Bearer {admin_token}"}
+
+    for valid_days in (7, 30, 90):
+        resp = test_client.get(f"/admin/dashboard?days={valid_days}", headers=headers)
+        assert resp.status_code == 200
+        assert len(resp.json()["signups_by_day"]) == valid_days
+
+    invalid = test_client.get("/admin/dashboard?days=15", headers=headers)
+    assert invalid.status_code == 422
+
+    # Consented referral without SMS verification (local dev flow) should still list in admin queue
+    prov_token = _signup_provider(test_client, "localref@provider.in", "Local Ref Org")
+    sub = test_client.post(
+        "/providers",
+        headers={"Authorization": f"Bearer {prov_token}"},
+        json=_provider_payload("Local Ref Org", "MH-REF-900"),
+    )
+    app_id = sub.json()["id"]
+    approved = test_client.post(
+        f"/admin/provider-applications/{app_id}/approve",
+        headers=headers,
+        json={"verification_notes": "Verified against official state nursing registry records."},
+    )
+    assert approved.status_code == 200
+    provider_id = approved.json()["provider_id"]
+    sess = test_client.post("/sessions").json()["session_id"]
+    with session_factory() as db:
+        intake = db.query(IntakeRecordORM).filter_by(session_id=sess).one()
+        intake.structured_json = {
+            "caller": {
+                "name": "Sunita Rao",
+                "phone": "+919811223344",
+                "relationship_to_care_recipient": "Child",
+            },
+            "care_recipient": {"age": 80},
+            "location_preferences": {"preferred_city": "Pune", "postal_code": "411004"},
+            "care_needs": {"requested_care_types": ["home_care"]},
+            "consent": {"consent_to_share_with_provider": True},
+        }
+        db.add(
+            ReferralRecordORM(
+                session_id=sess,
+                provider_id=provider_id,
+                tracking_code="ZNK-LOCAL900",
+                status="pending_provider_response",
+                share_consent_at=datetime.now(UTC),
+                contact_verified_at=None,
+            )
+        )
+        db.commit()
+
+    refs = test_client.get("/admin/referrals?page=1", headers=headers)
+    assert refs.status_code == 200
+    assert refs.json()["total"] == 1
+    assert refs.json()["items"][0]["tracking_code"] == "ZNK-LOCAL900"

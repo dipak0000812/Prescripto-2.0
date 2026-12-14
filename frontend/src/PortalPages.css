@@ -1,4 +1,5 @@
 .portal-shell {
+  color-scheme: light;
   min-height: 100vh;
   padding: clamp(20px, 5vw, 64px);
   color: #172033;
@@ -669,11 +670,19 @@
   gap: 10px;
 }
 
-.portal-search-input {
-  min-width: 220px;
+.portal-search-input,
+.portal-filter-row select,
+.portal-section-header select {
+  min-height: 38px;
   padding: 8px 12px;
   border-radius: 10px;
   border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.portal-search-input {
+  min-width: 220px;
 }
 
 .portal-segmented {
@@ -873,10 +882,14 @@
 
 .portal-grid-form input,
 .portal-grid-form select,
-.portal-grid-form textarea {
+.portal-grid-form textarea,
+.track-form-field input,
+.portal-modal-card textarea {
   padding: 9px 11px;
   border-radius: 10px;
   border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
   font-weight: 400;
 }
 
