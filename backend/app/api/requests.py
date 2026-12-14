@@ -28,7 +28,12 @@ from app.security.auth0 import (
     get_current_principal,
     require_permission,
 )
-from app.services.availability import check_provider_availability
+from app.services.availability import (
+    ACTIVE_BOOKING_STATUSES,
+    check_provider_availability,
+    notify_next_waitlisted_user,
+    publish_waitlist_notifications,
+)
 from app.services.events import event_broker, publish_admin_event
 from app.services.notifications import create_in_app_notification, notify_users_with_roles
 from app.services.tracking import (
@@ -550,8 +555,20 @@ def withdraw_care_request(
                 resource_id=referral.id,
             )
 
+    waitlist_events = (
+        notify_next_waitlisted_user(
+            db,
+            settings=settings,
+            provider_id=referral.provider_id,
+            freed_start_date=referral.care_start_date,
+            freed_end_date=referral.care_end_date,
+        )
+        if prior_status in ACTIVE_BOOKING_STATUSES
+        else []
+    )
     result = serialize_care_request(db, referral, settings=settings)
     db.commit()
+    publish_waitlist_notifications(waitlist_events)
     publish_admin_event(
         "request_withdrawn",
         {

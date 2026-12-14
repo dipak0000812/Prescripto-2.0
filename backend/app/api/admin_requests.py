@@ -22,9 +22,15 @@ from app.security.auth0 import (
     require_permission,
 )
 from app.services.audit import record_audit_event
-from app.services.availability import check_provider_availability, lock_provider_for_booking
+from app.services.availability import (
+    ACTIVE_BOOKING_STATUSES,
+    check_provider_availability,
+    notify_next_waitlisted_user,
+    provider_booking_lock,
+    publish_waitlist_notifications,
+)
 from app.services.events import event_broker, publish_admin_event
-from app.services.notifications import create_in_app_notification
+from app.services.notifications import create_in_app_notification, notify_users_with_roles
 from app.services.tracking import record_request_event
 
 router = APIRouter(prefix="/admin/requests", tags=["admin requests"])
@@ -278,156 +284,175 @@ def approve_admin_request(
             detail=f"Request cannot be approved while status is {referral.status}",
         )
 
-    provider = lock_provider_for_booking(db, referral.provider_id)
     allowed_statuses = (
         {"verified", "demo"}
         if (settings.public_demo_mode and not settings.is_real_deployment)
         else {"verified"}
     )
-    if (
-        provider is None
-        or not provider.is_active
-        or provider.verification_status not in allowed_statuses
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail="Selected provider is not active and verified",
-        )
+    with provider_booking_lock(db, referral.provider_id) as provider:
+        referral = db.get(ReferralRecordORM, request_id)
+        if referral is None or referral.status == "awaiting_confirmation":
+            raise HTTPException(status_code=404, detail="Care request not found")
+        if referral.status not in _APPROVABLE_STATUSES:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Request cannot be approved while status is {referral.status}",
+            )
+        if (
+            provider is None
+            or not provider.is_active
+            or provider.verification_status not in allowed_statuses
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Selected provider is not active and verified",
+            )
 
-    now = datetime.now(UTC)
-    if (
-        settings.enable_availability_checks
-        and not settings.public_demo_mode
-        and referral.care_start_date is not None
-    ):
-        snapshot = check_provider_availability(
-            db,
-            provider=provider,
-            start_date=referral.care_start_date,
-            end_date=referral.care_end_date,
-            exclude_referral_id=referral.id,
-        )
-        if not snapshot.is_available:
-            prior_status = referral.status
-            referral.status = "provider_unavailable"
-            referral.admin_decided_at = now
-            referral.admin_decision_reason = "Provider capacity reached for requested dates."
-            referral.updated_at = now
-            record_request_event(
+        now = datetime.now(UTC)
+        if (
+            settings.enable_availability_checks
+            and not settings.public_demo_mode
+            and referral.care_start_date is not None
+        ):
+            snapshot = check_provider_availability(
                 db,
-                referral_id=referral.id,
-                event="provider_unavailable",
-                from_status=prior_status,
-                to_status="provider_unavailable",
-                actor_type="admin",
-                actor_role="admin",
-                actor_id=admin.subject,
-                notes="Selected provider is booked for the requested care dates.",
+                provider=provider,
+                start_date=referral.care_start_date,
+                end_date=referral.care_end_date,
+                exclude_referral_id=referral.id,
             )
-            record_audit_event(
-                db,
-                actor_id=admin.subject,
-                action="approve_request_conflict",
-                target_type="referral",
-                target_id=referral.id,
-                notes="Provider capacity conflict during approval",
-                metadata={"provider_id": provider.id},
-            )
-            if referral.family_auth0_subject:
-                req_ref = referral.request_code or referral.tracking_code
-                create_in_app_notification(
+            if not snapshot.is_available:
+                prior_status = referral.status
+                referral.status = "provider_unavailable"
+                referral.admin_decided_at = now
+                referral.admin_decision_reason = "Provider capacity reached for requested dates."
+                referral.updated_at = now
+                record_request_event(
                     db,
-                    recipient_subject=referral.family_auth0_subject,
+                    referral_id=referral.id,
+                    event="provider_unavailable",
+                    from_status=prior_status,
+                    to_status="provider_unavailable",
+                    actor_type="admin",
+                    actor_role="admin",
+                    actor_id=admin.subject,
+                    notes="Selected provider is booked for the requested care dates.",
+                )
+                record_audit_event(
+                    db,
+                    actor_id=admin.subject,
+                    action="approve_request_conflict",
+                    target_type="referral",
+                    target_id=referral.id,
+                    notes="Provider capacity conflict during approval",
+                    metadata={"provider_id": provider.id},
+                )
+                req_ref = referral.request_code or referral.tracking_code
+                if referral.family_auth0_subject:
+                    create_in_app_notification(
+                        db,
+                        recipient_subject=referral.family_auth0_subject,
+                        notification_type="request_unavailable",
+                        title=f"Provider unavailable for {req_ref}",
+                        body=(
+                            f"{provider.name} is fully booked for your requested dates. "
+                            "An administrator can reassign your request."
+                        ),
+                        resource_id=referral.id,
+                    )
+                notify_users_with_roles(
+                    db,
+                    roles={"admin", "staff"},
                     notification_type="request_unavailable",
-                    title=f"Provider unavailable for {req_ref}",
+                    title=f"Provider unavailable on {req_ref}",
                     body=(
-                        f"{provider.name} is fully booked for your requested dates. "
-                        "An administrator can reassign your request."
+                        f"{provider.name} is already booked for request {req_ref}. "
+                        "Reassignment is needed."
                     ),
                     resource_id=referral.id,
                 )
-            db.commit()
-            event_broker.publish_sync(
-                event_type="request_unavailable",
-                data={
-                    "referral_id": referral.id,
-                    "request_code": referral.request_code,
-                    "provider_id": provider.id,
-                    "status": "provider_unavailable",
-                },
-                roles={"admin", "staff"},
-                user_ids=(
-                    {referral.family_auth0_subject}
-                    if referral.family_auth0_subject
-                    else frozenset()
-                ),
-            )
-            raise HTTPException(
-                status_code=409,
-                detail="Provider is unavailable for these care dates",
-            )
+                db.commit()
+                event_broker.publish_sync(
+                    event_type="request_unavailable",
+                    data={
+                        "referral_id": referral.id,
+                        "request_code": referral.request_code,
+                        "provider_id": provider.id,
+                        "status": "provider_unavailable",
+                    },
+                    roles={"admin", "staff"},
+                    user_ids=(
+                        {referral.family_auth0_subject}
+                        if referral.family_auth0_subject
+                        else frozenset()
+                    ),
+                )
+                raise HTTPException(
+                    status_code=409,
+                    detail="Provider is unavailable for these care dates",
+                )
 
-    note_text = (payload.note.strip() if payload else "") or "Approved by administrator."
-    prior_status = referral.status
-    referral.admin_decided_at = now
-    referral.admin_decision_reason = note_text
-    referral.updated_at = now
-    record_request_event(
-        db,
-        referral_id=referral.id,
-        event="approved_by_admin",
-        from_status=prior_status,
-        to_status="approved_by_admin",
-        actor_type="admin",
-        actor_role="admin",
-        actor_id=admin.subject,
-        notes=note_text,
-    )
-
-    referral.status = "sent_to_provider"
-    record_request_event(
-        db,
-        referral_id=referral.id,
-        event="sent_to_provider",
-        from_status="approved_by_admin",
-        to_status="sent_to_provider",
-        actor_type="system",
-        actor_role="admin",
-        actor_id=admin.subject,
-        notes=f"Sent to {provider.name}.",
-    )
-    record_audit_event(
-        db,
-        actor_id=admin.subject,
-        action="approve_request",
-        target_type="referral",
-        target_id=referral.id,
-        notes=note_text,
-        metadata={"provider_id": provider.id},
-    )
-
-    if referral.family_auth0_subject:
-        create_in_app_notification(
+        note_text = (payload.note.strip() if payload else "") or "Approved by administrator."
+        prior_status = referral.status
+        referral.admin_decided_at = now
+        referral.admin_decision_reason = note_text
+        referral.updated_at = now
+        record_request_event(
             db,
-            recipient_subject=referral.family_auth0_subject,
-            notification_type="request_admin_approved",
-            title=f"Request {referral.request_code or referral.tracking_code} approved",
-            body=f"Your request was approved and sent to {provider.name}.",
-            resource_id=referral.id,
-        )
-    provider_subject = _approved_provider_subject(db, provider.id)
-    if provider_subject:
-        create_in_app_notification(
-            db,
-            recipient_subject=provider_subject,
-            notification_type="new_provider_referral",
-            title=f"New care request {referral.request_code or referral.tracking_code}",
-            body="An administrator approved a care request for your organization.",
-            resource_id=referral.id,
+            referral_id=referral.id,
+            event="approved_by_admin",
+            from_status=prior_status,
+            to_status="approved_by_admin",
+            actor_type="admin",
+            actor_role="admin",
+            actor_id=admin.subject,
+            notes=note_text,
         )
 
-    result = serialize_care_request(db, referral, settings=settings)
-    db.commit()
+        referral.status = "sent_to_provider"
+        record_request_event(
+            db,
+            referral_id=referral.id,
+            event="sent_to_provider",
+            from_status="approved_by_admin",
+            to_status="sent_to_provider",
+            actor_type="system",
+            actor_role="admin",
+            actor_id=admin.subject,
+            notes=f"Sent to {provider.name}.",
+        )
+        record_audit_event(
+            db,
+            actor_id=admin.subject,
+            action="approve_request",
+            target_type="referral",
+            target_id=referral.id,
+            notes=note_text,
+            metadata={"provider_id": provider.id},
+        )
+
+        if referral.family_auth0_subject:
+            create_in_app_notification(
+                db,
+                recipient_subject=referral.family_auth0_subject,
+                notification_type="request_admin_approved",
+                title=f"Request {referral.request_code or referral.tracking_code} approved",
+                body=f"Your request was approved and sent to {provider.name}.",
+                resource_id=referral.id,
+            )
+        provider_subject = _approved_provider_subject(db, provider.id)
+        if provider_subject:
+            create_in_app_notification(
+                db,
+                recipient_subject=provider_subject,
+                notification_type="new_provider_referral",
+                title=f"New care request {referral.request_code or referral.tracking_code}",
+                body="An administrator approved a care request for your organization.",
+                resource_id=referral.id,
+            )
+
+        result = serialize_care_request(db, referral, settings=settings)
+        db.commit()
 
     publish_admin_event(
         "request_admin_decided",
@@ -552,99 +577,117 @@ def reassign_admin_request(
             detail=f"Cannot reassign request while status is {referral.status}",
         )
 
-    new_provider = lock_provider_for_booking(db, payload.provider_id)
     allowed_statuses = (
         {"verified", "demo"}
         if (settings.public_demo_mode and not settings.is_real_deployment)
         else {"verified"}
     )
-    if (
-        new_provider is None
-        or not new_provider.is_active
-        or new_provider.verification_status not in allowed_statuses
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail="Target provider must be active and verified",
-        )
-
-    if (
-        settings.enable_availability_checks
-        and not settings.public_demo_mode
-        and referral.care_start_date is not None
-    ):
-        snapshot = check_provider_availability(
-            db,
-            provider=new_provider,
-            start_date=referral.care_start_date,
-            end_date=referral.care_end_date,
-            exclude_referral_id=referral.id,
-        )
-        if not snapshot.is_available:
+    waitlist_events: list[tuple[str, dict]] = []
+    with provider_booking_lock(db, payload.provider_id) as new_provider:
+        referral = db.get(ReferralRecordORM, request_id)
+        if referral is None or referral.status == "awaiting_confirmation":
+            raise HTTPException(status_code=404, detail="Care request not found")
+        if referral.status not in _REASSIGNABLE_STATUSES:
             raise HTTPException(
                 status_code=409,
-                detail="Target provider is unavailable for the requested dates",
+                detail=f"Cannot reassign request while status is {referral.status}",
+            )
+        if (
+            new_provider is None
+            or not new_provider.is_active
+            or new_provider.verification_status not in allowed_statuses
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Target provider must be active and verified",
             )
 
-    now = datetime.now(UTC)
-    prior_status = referral.status
-    prior_provider_id = referral.provider_id
-    note_text = payload.note.strip() or f"Reassigned to {new_provider.name}."
-    referral.provider_id = new_provider.id
-    referral.status = "sent_to_provider"
-    referral.seen_by_provider_at = None
-    referral.admin_decided_at = now
-    referral.admin_decision_reason = note_text
-    referral.updated_at = now
-    record_request_event(
-        db,
-        referral_id=referral.id,
-        event="reassigned",
-        from_status=prior_status,
-        to_status="sent_to_provider",
-        actor_type="admin",
-        actor_role="admin",
-        actor_id=admin.subject,
-        notes=note_text,
-        metadata={
-            "previous_provider_id": prior_provider_id,
-            "new_provider_id": new_provider.id,
-        },
-    )
-    record_audit_event(
-        db,
-        actor_id=admin.subject,
-        action="reassign_request",
-        target_type="referral",
-        target_id=referral.id,
-        notes=note_text,
-        metadata={
-            "previous_provider_id": prior_provider_id,
-            "new_provider_id": new_provider.id,
-        },
-    )
-    if referral.family_auth0_subject:
-        create_in_app_notification(
-            db,
-            recipient_subject=referral.family_auth0_subject,
-            notification_type="request_reassigned",
-            title=f"Request {referral.request_code or referral.tracking_code} reassigned",
-            body=f"Your request was reassigned to {new_provider.name}.",
-            resource_id=referral.id,
-        )
-    new_provider_subject = _approved_provider_subject(db, new_provider.id)
-    if new_provider_subject:
-        create_in_app_notification(
-            db,
-            recipient_subject=new_provider_subject,
-            notification_type="new_provider_referral",
-            title=f"Assigned request {referral.request_code or referral.tracking_code}",
-            body="An administrator assigned a care request to your organization.",
-            resource_id=referral.id,
-        )
+        if (
+            settings.enable_availability_checks
+            and not settings.public_demo_mode
+            and referral.care_start_date is not None
+        ):
+            snapshot = check_provider_availability(
+                db,
+                provider=new_provider,
+                start_date=referral.care_start_date,
+                end_date=referral.care_end_date,
+                exclude_referral_id=referral.id,
+            )
+            if not snapshot.is_available:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Target provider is unavailable for the requested dates",
+                )
 
-    result = serialize_care_request(db, referral, settings=settings)
-    db.commit()
+        now = datetime.now(UTC)
+        prior_status = referral.status
+        prior_provider_id = referral.provider_id
+        note_text = payload.note.strip() or f"Reassigned to {new_provider.name}."
+        referral.provider_id = new_provider.id
+        referral.status = "sent_to_provider"
+        referral.seen_by_provider_at = None
+        referral.admin_decided_at = now
+        referral.admin_decision_reason = note_text
+        referral.updated_at = now
+        record_request_event(
+            db,
+            referral_id=referral.id,
+            event="reassigned",
+            from_status=prior_status,
+            to_status="sent_to_provider",
+            actor_type="admin",
+            actor_role="admin",
+            actor_id=admin.subject,
+            notes=note_text,
+            metadata={
+                "previous_provider_id": prior_provider_id,
+                "new_provider_id": new_provider.id,
+            },
+        )
+        record_audit_event(
+            db,
+            actor_id=admin.subject,
+            action="reassign_request",
+            target_type="referral",
+            target_id=referral.id,
+            notes=note_text,
+            metadata={
+                "previous_provider_id": prior_provider_id,
+                "new_provider_id": new_provider.id,
+            },
+        )
+        if referral.family_auth0_subject:
+            create_in_app_notification(
+                db,
+                recipient_subject=referral.family_auth0_subject,
+                notification_type="request_reassigned",
+                title=f"Request {referral.request_code or referral.tracking_code} reassigned",
+                body=f"Your request was reassigned to {new_provider.name}.",
+                resource_id=referral.id,
+            )
+        new_provider_subject = _approved_provider_subject(db, new_provider.id)
+        if new_provider_subject:
+            create_in_app_notification(
+                db,
+                recipient_subject=new_provider_subject,
+                notification_type="new_provider_referral",
+                title=f"Assigned request {referral.request_code or referral.tracking_code}",
+                body="An administrator assigned a care request to your organization.",
+                resource_id=referral.id,
+            )
+        if prior_status in ACTIVE_BOOKING_STATUSES and prior_provider_id != new_provider.id:
+            waitlist_events = notify_next_waitlisted_user(
+                db,
+                settings=settings,
+                provider_id=prior_provider_id,
+                freed_start_date=referral.care_start_date,
+                freed_end_date=referral.care_end_date,
+            )
+
+        result = serialize_care_request(db, referral, settings=settings)
+        db.commit()
+    publish_waitlist_notifications(waitlist_events)
     publish_admin_event(
         "request_admin_decided",
         {
@@ -677,3 +720,112 @@ def reassign_admin_request(
             user_ids={new_provider_subject},
         )
     return result
+
+
+def _close_booking_and_notify_waitlist(
+    *,
+    request_id: str,
+    target_status: str,
+    allowed_from: frozenset[str],
+    note_text: str,
+    db: Session,
+    settings: Settings,
+    admin: AuthPrincipal,
+) -> CareRequestDetail:
+    referral = db.get(ReferralRecordORM, request_id)
+    if referral is None or referral.status == "awaiting_confirmation":
+        raise HTTPException(status_code=404, detail="Care request not found")
+    if referral.status not in allowed_from:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot mark request as {target_status} while status is {referral.status}",
+        )
+
+    prior_status = referral.status
+    now = datetime.now(UTC)
+    referral.status = target_status
+    referral.updated_at = now
+    record_request_event(
+        db,
+        referral_id=referral.id,
+        event=target_status,
+        from_status=prior_status,
+        to_status=target_status,
+        actor_type="admin",
+        actor_role="admin",
+        actor_id=admin.subject,
+        notes=note_text,
+    )
+    record_audit_event(
+        db,
+        actor_id=admin.subject,
+        action=f"{target_status}_request",
+        target_type="referral",
+        target_id=referral.id,
+        notes=note_text,
+    )
+    waitlist_events = (
+        notify_next_waitlisted_user(
+            db,
+            settings=settings,
+            provider_id=referral.provider_id,
+            freed_start_date=referral.care_start_date,
+            freed_end_date=referral.care_end_date,
+        )
+        if prior_status in ACTIVE_BOOKING_STATUSES
+        else []
+    )
+    result = serialize_care_request(db, referral, settings=settings)
+    db.commit()
+    publish_waitlist_notifications(waitlist_events)
+    publish_admin_event(
+        "request_updated",
+        {
+            "referral_id": referral.id,
+            "request_code": referral.request_code,
+            "status": target_status,
+        },
+    )
+    return result
+
+
+@router.post("/{request_id}/complete", response_model=CareRequestDetail)
+def complete_admin_request(
+    request_id: str,
+    db: DbSession,
+    settings: SettingsDep,
+    admin: AdminMutatorDep,
+    payload: AdminRequestDecisionPayload | None = None,
+) -> CareRequestDetail:
+    """Mark an accepted care booking as completed and notify the next waitlisted family."""
+    note = (payload.note.strip() if payload else "") or "Care booking marked completed."
+    return _close_booking_and_notify_waitlist(
+        request_id=request_id,
+        target_status="completed",
+        allowed_from=frozenset({"accepted_by_provider", "provider_accepted"}),
+        note_text=note,
+        db=db,
+        settings=settings,
+        admin=admin,
+    )
+
+
+@router.post("/{request_id}/cancel", response_model=CareRequestDetail)
+def cancel_admin_request(
+    request_id: str,
+    db: DbSession,
+    settings: SettingsDep,
+    admin: AdminMutatorDep,
+    payload: AdminRequestDecisionPayload | None = None,
+) -> CareRequestDetail:
+    """Cancel an active care booking and notify the next waitlisted family."""
+    note = (payload.note.strip() if payload else "") or "Care request cancelled by administrator."
+    return _close_booking_and_notify_waitlist(
+        request_id=request_id,
+        target_status="cancelled",
+        allowed_from=(_REASSIGNABLE_STATUSES | {"accepted_by_provider", "provider_accepted"}),
+        note_text=note,
+        db=db,
+        settings=settings,
+        admin=admin,
+    )

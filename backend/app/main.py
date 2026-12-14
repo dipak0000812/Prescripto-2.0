@@ -33,6 +33,7 @@ from app.api.requests_status import router as requests_status_router
 from app.api.sessions import router as sessions_router
 from app.api.staff_access import router as staff_access_router
 from app.api.twilio import router as twilio_router
+from app.api.waitlists import router as waitlists_router
 from app.config import get_settings
 from app.db.database import get_session_factory, init_db
 from app.services.notifications import deliver_pending_notifications
@@ -167,6 +168,7 @@ app.include_router(requests_router)
 app.include_router(events_router)
 app.include_router(staff_access_router)
 app.include_router(twilio_router)
+app.include_router(waitlists_router)
 app.include_router(dev_tools_router)
 
 
