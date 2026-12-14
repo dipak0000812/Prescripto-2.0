@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import {
   createCareRequest,
+  fetchPatientProfile,
   getPublicProviderProfile,
   joinProviderWaitlist,
   listPublicProviders,
@@ -17,6 +18,23 @@ import "./PortalPages.css";
 function defaultStartDate(): string {
   const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
   return tomorrow.toISOString().slice(0, 10);
+}
+
+function resolveProviderAddress(provider: PublicProviderProfile) {
+  return {
+    street: provider.address?.street ?? provider.street ?? "",
+    city: provider.address?.city ?? provider.city ?? "",
+    state: provider.address?.state ?? provider.state ?? "",
+    postal_code: provider.address?.postal_code ?? provider.postal_code ?? "",
+  };
+}
+
+function isProviderVerified(provider: PublicProviderProfile): boolean {
+  return Boolean(
+    provider.verified_badge ??
+      provider.verified ??
+      provider.verification_status === "verified",
+  );
 }
 
 export function ProviderProfileView({
@@ -82,6 +100,16 @@ export function ProviderProfileView({
   const availabilityLabel = isBooked
     ? `Booked until ${provider.booked_until ?? "further notice"}`
     : "Available";
+  const addr = resolveProviderAddress(provider);
+  const serviceAreas = provider.service_areas ?? [];
+  const careLevels = provider.care_levels ?? [];
+  const languages = provider.languages ?? [];
+  const supports = provider.supports ?? {};
+  const amenities = provider.amenities ?? [];
+  const paymentOptions = provider.payment_options ?? [];
+  const pricingMin = provider.pricing?.monthly_min ?? 0;
+  const pricingMax = provider.pricing?.monthly_max ?? 0;
+  const capacity = provider.capacity ?? 1;
 
   function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -102,18 +130,18 @@ export function ProviderProfileView({
           <div className="portal-section-header">
             <div>
               <div className="portal-actions">
-                {provider.verified_badge ? (
+                {isProviderVerified(provider) ? (
                   <span className="status-tag status-approved">Verified</span>
                 ) : null}
                 <span className={`status-tag ${isBooked ? "status-pending" : "status-accepted"}`}>
                   {availabilityLabel}
                 </span>
-                <span className="status-tag">Capacity: {provider.capacity} concurrent</span>
+                <span className="status-tag">Capacity: {capacity} concurrent</span>
               </div>
               <h2 style={{ marginTop: "10px" }}>{provider.name}</h2>
               <p className="portal-muted">
                 {provider.provider_type.replaceAll("_", " ")} ·{" "}
-                {[provider.address.street, provider.address.city, provider.address.state, provider.address.postal_code]
+                {[addr.street, addr.city, addr.state, addr.postal_code]
                   .filter(Boolean)
                   .join(", ")}
               </p>
@@ -140,29 +168,26 @@ export function ProviderProfileView({
           <dl className="portal-detail-grid">
             <dt>Monthly fee band</dt>
             <dd>
-              ₹{(provider.pricing.monthly_min ?? 0).toLocaleString("en-IN")} – ₹
-              {(provider.pricing.monthly_max ?? 0).toLocaleString("en-IN")} / month
+              ₹{pricingMin.toLocaleString("en-IN")} – ₹{pricingMax.toLocaleString("en-IN")} / month
             </dd>
             <dt>Service area</dt>
             <dd>
-              {provider.service_area_km} km radius
-              {provider.service_areas.length > 0 ? ` (${provider.service_areas.join(", ")})` : ""}
+              {provider.service_area_km ?? 15} km radius
+              {serviceAreas.length > 0 ? ` (${serviceAreas.join(", ")})` : ""}
             </dd>
             <dt>Specialties & care levels</dt>
-            <dd>{provider.care_levels.join(", ") || "Elder care support"}</dd>
+            <dd>{careLevels.join(", ") || "Elder care support"}</dd>
             <dt>Languages</dt>
-            <dd>{provider.languages.join(", ") || "—"}</dd>
+            <dd>{languages.join(", ") || "—"}</dd>
             <dt>Capabilities</dt>
             <dd>
-              {Object.entries(provider.supports)
+              {Object.entries(supports)
                 .filter(([, enabled]) => enabled)
                 .map(([key]) => key.replaceAll("_", " "))
                 .join(", ") || "Standard care"}
             </dd>
             <dt>Amenities & payment</dt>
-            <dd>
-              {[...provider.amenities, ...provider.payment_options].join(", ") || "Contact for details"}
-            </dd>
+            <dd>{[...amenities, ...paymentOptions].join(", ") || "Contact for details"}</dd>
           </dl>
         </section>
 
@@ -394,6 +419,40 @@ export function ProviderProfilePage({
   const authenticatedAsPatient =
     auth.authenticated && isPatientIdentity({ roles: auth.roles, permissions: auth.permissions });
 
+  useEffect(() => {
+    if (!authenticatedAsPatient) {
+      return;
+    }
+    let active = true;
+    void fetchPatientProfile(auth.getAccessToken)
+      .then((profile) => {
+        if (!active) {
+          return;
+        }
+        const savedName =
+          typeof profile.display_name === "string"
+            ? profile.display_name
+            : typeof profile.patient_name === "string"
+              ? profile.patient_name
+              : auth.userName ?? "";
+        const savedPhone = typeof profile.phone === "string" ? profile.phone : "";
+        if (savedName) {
+          setPatientName((curr) => curr || savedName);
+        }
+        if (savedPhone) {
+          setPatientPhone((curr) => curr || savedPhone);
+        }
+      })
+      .catch(() => {
+        if (active && auth.userName) {
+          setPatientName((curr) => curr || auth.userName || "");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [authenticatedAsPatient, auth.getAccessToken, auth.userName]);
+
   async function ensurePatientSignedIn(): Promise<boolean> {
     if (auth.authenticated) {
       if (!authenticatedAsPatient) {
@@ -402,8 +461,14 @@ export function ProviderProfilePage({
       }
       return true;
     }
-    const ok = await onRequestPatientAuth();
-    return ok;
+    return onRequestPatientAuth();
+  }
+
+  async function handleStartDateChange(value: string) {
+    setStartDate(value);
+    if (endDate && value && endDate < value) {
+      setEndDate("");
+    }
   }
 
   async function submitWithCurrentState() {
@@ -443,6 +508,10 @@ export function ProviderProfilePage({
     if (!provider) {
       return;
     }
+    if (!startDate.trim()) {
+      setError("Choose your preferred care start date before joining the waitlist.");
+      return;
+    }
     setError(null);
     const ready = await ensurePatientSignedIn();
     if (!ready) {
@@ -453,7 +522,7 @@ export function ProviderProfilePage({
       const entry = await joinProviderWaitlist(
         provider.id,
         {
-          care_start_date: startDate || null,
+          care_start_date: startDate,
           care_end_date: endDate.trim() || null,
         },
         auth.getAccessToken,
@@ -500,7 +569,7 @@ export function ProviderProfilePage({
       provider={provider}
       startDate={startDate}
       endDate={endDate}
-      onStartDateChange={setStartDate}
+      onStartDateChange={(value) => void handleStartDateChange(value)}
       onEndDateChange={setEndDate}
       careSummary={careSummary}
       onCareSummaryChange={setCareSummary}
@@ -538,6 +607,60 @@ export function ProviderProfilePage({
   );
 }
 
+export function ProviderDirectoryCard({
+  provider,
+  onSelectProvider,
+}: {
+  provider: PublicProviderProfile;
+  onSelectProvider: (id: string) => void;
+}) {
+  const booked = provider.availability_status === "booked_until";
+  const addr = resolveProviderAddress(provider);
+  const pricingMin = provider.pricing?.monthly_min ?? 0;
+  const pricingMax = provider.pricing?.monthly_max ?? 0;
+  return (
+    <article className="portal-card">
+      <div className="portal-section-header">
+        <div>
+          <div className="portal-actions">
+            {isProviderVerified(provider) ? (
+              <span className="status-tag status-approved">Verified</span>
+            ) : null}
+            <span className={`status-tag ${booked ? "status-pending" : "status-accepted"}`}>
+              {booked ? `Booked until ${provider.booked_until ?? "later"}` : "Available"}
+            </span>
+          </div>
+          <h3 style={{ marginTop: "8px" }}>{provider.name}</h3>
+          <p className="portal-muted">
+            {provider.provider_type.replaceAll("_", " ")} · {addr.city} {addr.state}{" "}
+            {addr.postal_code} · ₹{pricingMin.toLocaleString("en-IN")}–₹
+            {pricingMax.toLocaleString("en-IN")}/month
+          </p>
+          {provider.bio ? <p>{provider.bio}</p> : null}
+        </div>
+        <div className="portal-actions">
+          {provider.contact_email ? (
+            <a
+              className="portal-secondary"
+              href={`mailto:${provider.contact_email}?subject=${encodeURIComponent(
+                `Care inquiry for ${provider.name}`,
+              )}`}
+            >
+              Contact provider
+            </a>
+          ) : null}
+          <button
+            type="button"
+            className="portal-primary"
+            onClick={() => onSelectProvider(provider.id)}
+          >
+            {booked ? "View profile / Join waitlist" : "View profile & request care"}
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
 export function ProviderDirectoryPage({
   onBack,
   onSelectProvider,
@@ -674,54 +797,13 @@ export function ProviderDirectoryPage({
           </section>
         ) : (
           <div className="portal-application-list">
-            {providers.map((provider) => {
-              const booked = provider.availability_status === "booked_until";
-              return (
-                <article className="portal-card" key={provider.id}>
-                  <div className="portal-section-header">
-                    <div>
-                      <div className="portal-actions">
-                        {provider.verified_badge ? (
-                          <span className="status-tag status-approved">Verified</span>
-                        ) : null}
-                        <span className={`status-tag ${booked ? "status-pending" : "status-accepted"}`}>
-                          {booked
-                            ? `Booked until ${provider.booked_until ?? "later"}`
-                            : "Available"}
-                        </span>
-                      </div>
-                      <h3 style={{ marginTop: "8px" }}>{provider.name}</h3>
-                      <p className="portal-muted">
-                        {provider.provider_type.replaceAll("_", " ")} · {provider.address.city ?? ""}{" "}
-                        {provider.address.state ?? ""} {provider.address.postal_code ?? ""} · ₹
-                        {(provider.pricing.monthly_min ?? 0).toLocaleString("en-IN")}–₹
-                        {(provider.pricing.monthly_max ?? 0).toLocaleString("en-IN")}/month
-                      </p>
-                      {provider.bio ? <p>{provider.bio}</p> : null}
-                    </div>
-                    <div className="portal-actions">
-                      {provider.contact_email ? (
-                        <a
-                          className="portal-secondary"
-                          href={`mailto:${provider.contact_email}?subject=${encodeURIComponent(
-                            `Care inquiry for ${provider.name}`,
-                          )}`}
-                        >
-                          Contact provider
-                        </a>
-                      ) : null}
-                      <button
-                        type="button"
-                        className="portal-primary"
-                        onClick={() => onSelectProvider(provider.id)}
-                      >
-                        {booked ? "View profile / Join waitlist" : "View profile & request care"}
-                      </button>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
+            {providers.map((provider) => (
+              <ProviderDirectoryCard
+                key={provider.id}
+                provider={provider}
+                onSelectProvider={onSelectProvider}
+              />
+            ))}
           </div>
         )}
       </main>

@@ -484,6 +484,7 @@ class PublicProviderResponse(BaseModel):
     state: str
     postal_code: str
     street: str | None = None
+    address: dict[str, str | None]
     service_area_km: float
     service_areas: list[str]
     care_levels: list[str]
@@ -492,7 +493,10 @@ class PublicProviderResponse(BaseModel):
     payment_options: list[str]
     languages: list[str]
     amenities: list[str]
+    availability: dict[str, str | None]
     verified: bool
+    verified_badge: bool
+    verified_at: str | None = None
     verification_status: str
     contact_email: str | None = None
     website: str | None = None
@@ -530,6 +534,7 @@ def _public_provider_payload(
         active_bookings = 0
         capacity = max(1, int(row.capacity or 1))
     areas = list(row.service_areas_json or ([profile.address.city] if profile.address.city else []))
+    is_verified = row.verification_status == "verified"
     return PublicProviderResponse(
         id=row.id,
         name=row.name,
@@ -539,6 +544,12 @@ def _public_provider_payload(
         state=profile.address.state,
         postal_code=profile.address.postal_code,
         street=profile.address.street,
+        address={
+            "street": profile.address.street,
+            "city": profile.address.city,
+            "state": profile.address.state,
+            "postal_code": profile.address.postal_code,
+        },
         service_area_km=profile.service_area_km,
         service_areas=areas,
         care_levels=profile.care_levels,
@@ -547,9 +558,12 @@ def _public_provider_payload(
         payment_options=profile.payment_options,
         languages=profile.languages,
         amenities=profile.amenities,
-        verified=row.verification_status == "verified",
+        availability=profile.availability.model_dump(mode="json"),
+        verified=is_verified,
+        verified_badge=is_verified,
+        verified_at=row.verified_at.isoformat() if row.verified_at else None,
         verification_status=row.verification_status,
-        contact_email=contact.get("email") if row.verification_status == "verified" else None,
+        contact_email=contact.get("email") if is_verified else None,
         website=contact.get("website"),
         capacity=capacity,
         active_bookings=active_bookings,

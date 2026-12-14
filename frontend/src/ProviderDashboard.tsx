@@ -339,7 +339,10 @@ export function ProviderDashboardView({
                         </label>
                       ) : null}
                       <div className="portal-table-actions">
-                        {req.status === "sent_to_provider" && onMarkRequestSeen ? (
+                        {(req.status === "sent_to_provider" ||
+                          req.status === "approved_by_admin" ||
+                          req.status === "submitted_to_provider") &&
+                        onMarkRequestSeen ? (
                           <button
                             type="button"
                             className="portal-secondary-button"
@@ -1082,7 +1085,39 @@ export function ProviderDashboardPage({ onBack }: { onBack: () => void }) {
       }}
       respondingId={respondingId}
       showForm={shouldShowForm}
-      onToggleForm={() => setShowFormOverride((current) => !(current ?? shouldShowForm))}
+      onToggleForm={() => {
+        const nextOpen = !(showFormOverride ?? shouldShowForm);
+        if (nextOpen && applications[0] && !form.organization) {
+          const latest = applications[0];
+          setForm({
+            organization: latest.organization_name ?? "",
+            contactName: latest.contact_name ?? "",
+            email: latest.contact_email ?? "",
+            phone: latest.contact_phone ?? "",
+            website: latest.website ?? "",
+            licenseNumber: latest.license_number ?? "",
+            licenseAuthority: latest.license_authority ?? "",
+            providerType: latest.profile?.provider_type ?? "home_care",
+            availability: latest.profile?.availability?.status ?? "accepting_referrals",
+            street: latest.profile?.address?.street ?? "",
+            city: latest.profile?.address?.city ?? "",
+            state: latest.profile?.address?.state ?? "",
+            postalCode: latest.profile?.address?.postal_code ?? "",
+            radius: String(latest.profile?.service_area_km ?? 15),
+            careLevels: (latest.profile?.care_levels ?? []).join(", "),
+            monthlyMin: String(latest.profile?.pricing?.monthly_min ?? ""),
+            monthlyMax: String(latest.profile?.pricing?.monthly_max ?? ""),
+            paymentOptions: (latest.profile?.payment_options ?? []).join(", "),
+            languages: (latest.profile?.languages ?? []).join(", "),
+            amenities: (latest.profile?.amenities ?? []).join(", "),
+            notes: latest.profile?.notes ?? "",
+          });
+          if (latest.profile?.supports) {
+            setSupports((curr) => ({ ...curr, ...latest.profile.supports }));
+          }
+        }
+        setShowFormOverride(nextOpen);
+      }}
       formContent={formElement}
       loading={loading}
       error={error}

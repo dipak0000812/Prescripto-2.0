@@ -305,32 +305,40 @@ export type PublicProviderProfile = {
   id: string;
   name: string;
   provider_type: string;
-  bio: string | null;
-  service_areas: string[];
-  service_area_km: number;
-  address: {
-    street?: string;
-    city?: string;
-    state?: string;
-    postal_code?: string;
+  bio?: string | null;
+  city?: string;
+  state?: string;
+  postal_code?: string;
+  street?: string | null;
+  service_areas?: string[];
+  service_area_km?: number;
+  address?: {
+    street?: string | null;
+    city?: string | null;
+    state?: string | null;
+    postal_code?: string | null;
   };
-  care_levels: string[];
-  supports: Record<string, boolean>;
-  pricing: {
+  care_levels?: string[];
+  supports?: Record<string, boolean>;
+  pricing?: {
     monthly_min?: number;
     monthly_max?: number;
   };
-  payment_options: string[];
-  languages: string[];
-  amenities: string[];
-  availability: { status?: string };
-  contact_email: string | null;
-  verified_badge: boolean;
-  verified_at: string | null;
-  capacity: number;
-  active_bookings: number;
+  payment_options?: string[];
+  languages?: string[];
+  amenities?: string[];
+  availability?: { status?: string };
+  contact_email?: string | null;
+  website?: string | null;
+  verified?: boolean;
+  verified_badge?: boolean;
+  verified_at?: string | null;
+  verification_status?: string;
+  capacity?: number;
+  active_bookings?: number;
   availability_status: "available" | "booked_until";
   booked_until: string | null;
+  notes?: string | null;
 };
 
 export type RequestEventItem = {
@@ -423,13 +431,16 @@ export type WaitlistItem = {
 };
 
 export type PatientProfileData = {
-  patient_name?: string;
-  phone?: string;
-  city?: string;
-  postal_code?: string;
-  care_recipient_age?: string;
-  relationship?: string;
-  medical_notes?: string;
+  display_name?: string | null;
+  patient_name?: string | null;
+  phone?: string | null;
+  city?: string | null;
+  state?: string | null;
+  postal_code?: string | null;
+  care_recipient_age?: number | string | null;
+  relationship?: string | null;
+  relationship_to_recipient?: string | null;
+  medical_notes?: string | null;
   [key: string]: unknown;
 };
 
@@ -1432,6 +1443,45 @@ export async function getPublicProviderProfile(
   return response.json();
 }
 
+function normalizePatientProfileResponse(raw: unknown): PatientProfileData {
+  if (!raw || typeof raw !== "object") {
+    return {};
+  }
+  const container = raw as Record<string, unknown>;
+  const source =
+    container.profile && typeof container.profile === "object"
+      ? (container.profile as Record<string, unknown>)
+      : container;
+  const displayName =
+    typeof source.display_name === "string"
+      ? source.display_name
+      : typeof source.patient_name === "string"
+        ? source.patient_name
+        : "";
+  const relationship =
+    typeof source.relationship_to_recipient === "string"
+      ? source.relationship_to_recipient
+      : typeof source.relationship === "string"
+        ? source.relationship
+        : "";
+  return {
+    ...source,
+    display_name: displayName || undefined,
+    patient_name: displayName || undefined,
+    phone: typeof source.phone === "string" ? source.phone : undefined,
+    city: typeof source.city === "string" ? source.city : undefined,
+    state: typeof source.state === "string" ? source.state : undefined,
+    postal_code: typeof source.postal_code === "string" ? source.postal_code : undefined,
+    care_recipient_age:
+      source.care_recipient_age !== undefined && source.care_recipient_age !== null
+        ? String(source.care_recipient_age)
+        : undefined,
+    relationship: relationship || undefined,
+    relationship_to_recipient: relationship || undefined,
+    medical_notes: typeof source.medical_notes === "string" ? source.medical_notes : undefined,
+  };
+}
+
 export async function fetchPatientProfile(
   getAccessToken: GetAccessToken,
 ): Promise<PatientProfileData> {
@@ -1439,24 +1489,56 @@ export async function fetchPatientProfile(
   if (!response.ok) {
     throw new Error(await apiErrorMessage(response, "Unable to load patient profile"));
   }
-  const body = (await response.json()) as { profile?: PatientProfileData };
-  return body.profile ?? {};
+  const body: unknown = await response.json();
+  return normalizePatientProfileResponse(body);
 }
 
 export async function updatePatientProfile(
   profile: PatientProfileData,
   getAccessToken: GetAccessToken,
 ): Promise<PatientProfileData> {
+  const cleanText = (value: unknown): string | null => {
+    if (typeof value !== "string") {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+  };
+  const rawAge = profile.care_recipient_age;
+  const parsedAge =
+    typeof rawAge === "number"
+      ? Number.isFinite(rawAge)
+        ? Math.trunc(rawAge)
+        : null
+      : typeof rawAge === "string" && rawAge.trim()
+        ? Number.parseInt(rawAge.trim(), 10)
+        : null;
+  const displayName =
+    cleanText(profile.display_name) ?? cleanText(profile.patient_name) ?? "";
+  const payload = {
+    display_name: displayName,
+    phone: cleanText(profile.phone),
+    relationship_to_recipient:
+      cleanText(profile.relationship_to_recipient) ?? cleanText(profile.relationship),
+    city: cleanText(profile.city),
+    state: cleanText(profile.state),
+    postal_code: cleanText(profile.postal_code),
+    care_recipient_age:
+      parsedAge !== null && !Number.isNaN(parsedAge) ? parsedAge : null,
+    medical_notes: cleanText(profile.medical_notes),
+  };
+
   const response = await authorizedFetch("/account/patient-profile", getAccessToken, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ profile }),
+    body: JSON.stringify(payload),
   });
   if (!response.ok) {
     throw new Error(await apiErrorMessage(response, "Unable to save patient profile"));
   }
-  const body = (await response.json()) as { profile?: PatientProfileData };
-  return body.profile ?? profile;
+  const body: unknown = await response.json();
+  const normalized = normalizePatientProfileResponse(body);
+  return Object.keys(normalized).length > 0 ? normalized : normalizePatientProfileResponse(payload);
 }
 
 export async function createCareRequest(

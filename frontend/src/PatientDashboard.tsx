@@ -32,6 +32,7 @@ export type PatientProfileFormState = {
   patient_name: string;
   phone: string;
   city: string;
+  state?: string;
   postal_code: string;
   care_recipient_age: string;
   relationship: string;
@@ -42,6 +43,7 @@ const emptyProfileForm: PatientProfileFormState = {
   patient_name: "",
   phone: "",
   city: "",
+  state: "",
   postal_code: "",
   care_recipient_age: "",
   relationship: "",
@@ -49,19 +51,29 @@ const emptyProfileForm: PatientProfileFormState = {
 };
 
 function profileToForm(profile: PatientProfileData, fallbackName?: string | null): PatientProfileFormState {
-  return {
-    patient_name:
-      typeof profile.patient_name === "string"
+  const name =
+    typeof profile.display_name === "string" && profile.display_name.trim()
+      ? profile.display_name
+      : typeof profile.patient_name === "string" && profile.patient_name.trim()
         ? profile.patient_name
-        : fallbackName ?? "",
+        : fallbackName ?? "";
+  const rel =
+    typeof profile.relationship_to_recipient === "string"
+      ? profile.relationship_to_recipient
+      : typeof profile.relationship === "string"
+        ? profile.relationship
+        : "";
+  return {
+    patient_name: name,
     phone: typeof profile.phone === "string" ? profile.phone : "",
     city: typeof profile.city === "string" ? profile.city : "",
+    state: typeof profile.state === "string" ? profile.state : "",
     postal_code: typeof profile.postal_code === "string" ? profile.postal_code : "",
     care_recipient_age:
       profile.care_recipient_age !== undefined && profile.care_recipient_age !== null
         ? String(profile.care_recipient_age)
         : "",
-    relationship: typeof profile.relationship === "string" ? profile.relationship : "",
+    relationship: rel,
     medical_notes: typeof profile.medical_notes === "string" ? profile.medical_notes : "",
   };
 }
@@ -317,14 +329,18 @@ export function PatientDashboardView({
                 Patient / contact name
                 <input
                   type="text"
+                  required
+                  minLength={2}
+                  maxLength={150}
                   value={profileForm.patient_name}
                   onChange={(event) => onProfileChange("patient_name", event.target.value)}
                 />
               </label>
               <label>
-                Phone number
+                Phone number (10-digit India mobile)
                 <input
                   type="tel"
+                  placeholder="+91 98220 01122"
                   value={profileForm.phone}
                   onChange={(event) => onProfileChange("phone", event.target.value)}
                 />
@@ -338,9 +354,21 @@ export function PatientDashboardView({
                 />
               </label>
               <label>
-                Postal / PIN code
+                State
                 <input
                   type="text"
+                  value={profileForm.state ?? ""}
+                  onChange={(event) => onProfileChange("state", event.target.value)}
+                />
+              </label>
+              <label>
+                Postal / PIN code (6 digits)
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  placeholder="411004"
                   value={profileForm.postal_code}
                   onChange={(event) => onProfileChange("postal_code", event.target.value)}
                 />
@@ -602,7 +630,8 @@ export function PatientDashboard({
     setError(null);
     setNotice(null);
     try {
-      await updatePatientProfile(profileForm, auth.getAccessToken);
+      const saved = await updatePatientProfile(profileForm, auth.getAccessToken);
+      setProfileForm(profileToForm(saved, auth.userName));
       setNotice("Patient profile saved.");
       markUpdated();
     } catch (cause) {

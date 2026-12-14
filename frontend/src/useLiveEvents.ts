@@ -9,7 +9,7 @@ export function useLiveEvents({
   getAccessToken,
   onEvent,
   onPoll,
-  pollIntervalMs = 1000,
+  pollIntervalMs = 5000,
 }: {
   enabled: boolean;
   getAccessToken: GetAccessToken;

@@ -457,9 +457,9 @@ export function StaffPortalPage({ onBack }: PortalPageProps) {
                           <div>
                             <h3>{application.organization_name}</h3>
                             <p>
-                              {application.profile.provider_type.replaceAll("_", " ")} ·{" "}
-                              {application.profile.address.city},{" "}
-                              {application.profile.address.postal_code}
+                              {(application.profile?.provider_type ?? "care").replaceAll("_", " ")} ·{" "}
+                              {application.profile?.address?.city ?? "—"},{" "}
+                              {application.profile?.address?.postal_code ?? "—"}
                             </p>
                           </div>
                           <span className="status-tag status-pending_review">Pending review</span>
@@ -481,9 +481,9 @@ export function StaffPortalPage({ onBack }: PortalPageProps) {
                           <div>
                             <dt>Pricing / languages</dt>
                             <dd>
-                              ₹{application.profile.pricing.monthly_min.toLocaleString("en-IN")}–₹
-                              {application.profile.pricing.monthly_max.toLocaleString("en-IN")} /
-                              month · {application.profile.languages.join(", ")}
+                              ₹{(application.profile?.pricing?.monthly_min ?? 0).toLocaleString("en-IN")}–₹
+                              {(application.profile?.pricing?.monthly_max ?? 0).toLocaleString("en-IN")} /
+                              month · {(application.profile?.languages ?? []).join(", ")}
                             </dd>
                           </div>
                         </dl>

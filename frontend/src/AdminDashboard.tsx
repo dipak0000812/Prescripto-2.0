@@ -280,14 +280,21 @@ export function AdminDashboardView({
               <span>Total Referrals</span>
               <strong>{totalReferrals}</strong>
               <small>
-                {dashboard.referrals.pending_provider_response ?? 0} pending · +{dashboard.new_referrals_7d} in 7d · +{dashboard.new_referrals_30d} in 30d
+                {(dashboard.referrals.submitted ?? 0) +
+                  (dashboard.referrals.sent_to_provider ?? 0) +
+                  (dashboard.referrals.seen_by_provider ?? 0) +
+                  (dashboard.referrals.pending_provider_response ?? 0)}{" "}
+                pending · +{dashboard.new_referrals_7d} in 7d · +{dashboard.new_referrals_30d} in 30d
               </small>
             </article>
             <article className="admin-stat-card">
               <span>Acceptance Rate</span>
               <strong>{dashboard.acceptance_rate.toFixed(1)}%</strong>
               <small>
-                {dashboard.referrals.provider_accepted ?? 0} accepted of decided referrals
+                {(dashboard.referrals.accepted_by_provider ?? 0) +
+                  (dashboard.referrals.provider_accepted ?? 0) +
+                  (dashboard.referrals.accepted ?? 0)}{" "}
+                accepted of decided referrals
               </small>
             </article>
             <article className="admin-stat-card">
@@ -413,12 +420,12 @@ export function AdminDashboardView({
                         </td>
                         <td>
                           <span>
-                            {application.profile.address.city}, {application.profile.address.state}
+                            {application.profile?.address?.city ?? "—"}, {application.profile?.address?.state ?? "—"}
                           </span>
                           <div className="portal-cell-sub">
-                            {application.profile.provider_type.replaceAll("_", " ")} · ₹
-                            {application.profile.pricing.monthly_min.toLocaleString()}–₹
-                            {application.profile.pricing.monthly_max.toLocaleString()}
+                            {(application.profile?.provider_type ?? "care").replaceAll("_", " ")} · ₹
+                            {(application.profile?.pricing?.monthly_min ?? 0).toLocaleString()}–₹
+                            {(application.profile?.pricing?.monthly_max ?? 0).toLocaleString()}
                           </div>
                         </td>
                         <td>
@@ -522,6 +529,7 @@ export function AdminDashboardView({
                   <option value="all">All statuses</option>
                   <option value="submitted">Submitted</option>
                   <option value="seen_by_admin">Seen by admin</option>
+                  <option value="approved_by_admin">Approved by admin</option>
                   <option value="sent_to_provider">Sent to provider</option>
                   <option value="seen_by_provider">Seen by provider</option>
                   <option value="accepted_by_provider">Accepted by provider</option>
@@ -933,7 +941,7 @@ export function AdminDashboardView({
                 <option value="patient">Patients</option>
                 <option value="provider_applicant">Provider applicants</option>
                 <option value="provider">Approved providers</option>
-                <option value="operator">Staff</option>
+                <option value="staff">Staff</option>
                 <option value="admin">Admins</option>
               </select>
             </div>
@@ -1044,7 +1052,8 @@ const emptyPage = <T,>(): PaginatedResponse<T> => ({
 export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
   const auth = useAuthSession();
   const publicDemo = isPublicDemoMode();
-  const hasAdminRole = auth.roles.includes("admin") || auth.roles.includes("operator");
+  const hasAdminRole =
+    auth.roles.includes("admin") || auth.permissions.includes("view:admin_dashboard");
   const isAuthorized = auth.authenticated && hasAdminRole;
 
   const [days, setDays] = useState(30);
@@ -1705,17 +1714,23 @@ export function AdminDashboardPage({ onBack }: { onBack: () => void }) {
               </dd>
               <dt>Address</dt>
               <dd>
-                {detailApplication.profile.address.street}, {detailApplication.profile.address.city},{" "}
-                {detailApplication.profile.address.state} {detailApplication.profile.address.postal_code}
+                {[
+                  detailApplication.profile?.address?.street,
+                  detailApplication.profile?.address?.city,
+                  detailApplication.profile?.address?.state,
+                  detailApplication.profile?.address?.postal_code,
+                ]
+                  .filter(Boolean)
+                  .join(", ") || "—"}
               </dd>
               <dt>Service Radius & Pricing</dt>
               <dd>
-                {detailApplication.profile.service_area_km} km · ₹
-                {detailApplication.profile.pricing.monthly_min.toLocaleString()}–₹
-                {detailApplication.profile.pricing.monthly_max.toLocaleString()}
+                {detailApplication.profile?.service_area_km ?? 15} km · ₹
+                {(detailApplication.profile?.pricing?.monthly_min ?? 0).toLocaleString()}–₹
+                {(detailApplication.profile?.pricing?.monthly_max ?? 0).toLocaleString()}
               </dd>
               <dt>Languages</dt>
-              <dd>{detailApplication.profile.languages.join(", ") || "—"}</dd>
+              <dd>{(detailApplication.profile?.languages ?? []).join(", ") || "—"}</dd>
               <dt>Submitted</dt>
               <dd>{formatDateTime(detailApplication.created_at)}</dd>
               {detailApplication.reviewed_at ? (

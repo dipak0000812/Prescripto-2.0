@@ -181,10 +181,12 @@ function App() {
     const currentSubject = auth.subject ?? auth.userName ?? "__authenticated__";
     if (lastSubjectRef.current !== currentSubject) {
       lastSubjectRef.current = currentSubject;
+      const preserveSelection = preservingSelectionRef.current;
+      preservingSelectionRef.current = false;
       const nextRoute = resolvePostAuthRoute(route, {
         roles: auth.roles,
         permissions: auth.permissions,
-      }, { preserveSelectionRoute: preservingSelectionRef.current });
+      }, { preserveSelectionRoute: preserveSelection });
       if (nextRoute !== route && nextRoute !== "legal") {
         navigateTo(nextRoute, { replace: true });
       }
@@ -495,11 +497,11 @@ function App() {
 
   async function requestPatientAuth(): Promise<boolean> {
     preservingSelectionRef.current = true;
-    try {
-      return await auth.login({ role: "patient", screenHint: "signup" });
-    } finally {
+    const ok = await auth.login({ role: "patient", screenHint: "signup" });
+    if (!ok) {
       preservingSelectionRef.current = false;
     }
+    return ok;
   }
 
   async function handleSelectProvider(providerId: string) {

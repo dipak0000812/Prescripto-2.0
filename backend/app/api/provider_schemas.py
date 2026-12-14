@@ -60,6 +60,8 @@ class ProviderApplicationSubmission(BaseModel):
             normalized = normalized[3:]
         elif normalized.startswith("91") and len(normalized) == 12:
             normalized = normalized[2:]
+        elif normalized.startswith("0") and len(normalized) == 11:
+            normalized = normalized[1:]
         if not re.fullmatch(r"[6-9][0-9]{9}", normalized):
             raise ValueError("Provide a valid Indian 10-digit mobile number")
         return f"+91{normalized}"

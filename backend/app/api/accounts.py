@@ -118,6 +118,8 @@ class PatientProfile(BaseModel):
     city: str | None = Field(default=None, max_length=100)
     state: str | None = Field(default=None, max_length=100)
     postal_code: str | None = Field(default=None, max_length=12)
+    care_recipient_age: int | None = Field(default=None, ge=1, le=120)
+    medical_notes: str | None = Field(default=None, max_length=2000)
 
     @field_validator("display_name")
     @classmethod
@@ -126,6 +128,14 @@ class PatientProfile(BaseModel):
         if len(cleaned) < 2:
             raise ValueError("Provide a display name of at least 2 characters")
         return cleaned
+
+    @field_validator("medical_notes", "relationship_to_recipient", "city", "state")
+    @classmethod
+    def normalize_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
     @field_validator("phone")
     @classmethod
@@ -403,7 +413,11 @@ def sync_account(
     return _account_response(db, principal)
 
 
-@router.get("/patient-profile", response_model=PatientProfile | None)
+@router.get(
+    "/patient-profile",
+    response_model=PatientProfile | None,
+    response_model_exclude_none=True,
+)
 def get_patient_profile(
     db: DbSession,
     settings: SettingsDep,
@@ -422,7 +436,11 @@ def get_patient_profile(
     return PatientProfile.model_validate(json.loads(profile_json))
 
 
-@router.put("/patient-profile", response_model=PatientProfile)
+@router.put(
+    "/patient-profile",
+    response_model=PatientProfile,
+    response_model_exclude_none=True,
+)
 def save_patient_profile(
     payload: PatientProfile,
     db: DbSession,
