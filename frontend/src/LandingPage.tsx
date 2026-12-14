@@ -259,16 +259,15 @@ export function LandingPage({
             <button type="button" className="nav-plain" onClick={onTrackRequest}>
               Track Request
             </button>
+            <a href="#how-it-works">How It Works</a>
+            <button type="button" className="nav-plain" onClick={onProviderApply}>
+              {showProviderDashboard ? "Provider Dashboard" : "For Providers"}
+            </button>
             {showPatientDashboard && onPatientDashboard ? (
               <button type="button" className="nav-plain" onClick={onPatientDashboard}>
                 My Dashboard
               </button>
             ) : null}
-            <a href="#how-it-works">How It Works</a>
-            <a href="#innovation">Capabilities</a>
-            <button type="button" className="nav-plain" onClick={onProviderApply}>
-              {showProviderDashboard ? "Provider Dashboard" : "For Providers"}
-            </button>
             {showStaffPortal ? (
               <button type="button" className="nav-plain" onClick={onStaffPortal}>
                 Staff Operations
@@ -279,34 +278,36 @@ export function LandingPage({
                 Admin Dashboard
               </button>
             ) : null}
+          </div>
+          <div className="landing-nav-actions">
             {authLoading ? (
-              <span role="status">Checking account…</span>
+              <span className="nav-auth-status" role="status">Checking account…</span>
             ) : showSignOut ? (
-              <>
-                <span>{userName}</span>
-                <button type="button" className="nav-plain" onClick={onLogout}>
+              <div className="landing-nav-auth">
+                <span className="nav-user-pill">{userName}</span>
+                <button type="button" className="nav-auth-btn" onClick={onLogout}>
                   Sign out
                 </button>
-              </>
+              </div>
             ) : (
-              <>
-                <button type="button" className="nav-plain" onClick={onLogin}>
+              <div className="landing-nav-auth" role="group" aria-label="Account access">
+                <button type="button" className="nav-auth-btn" onClick={onLogin}>
                   Log in
                 </button>
                 {onPatientSignup ? (
-                  <button type="button" className="nav-plain" onClick={onPatientSignup}>
-                    Register as patient
+                  <button type="button" className="nav-auth-btn" onClick={onPatientSignup}>
+                    Patient signup
                   </button>
                 ) : null}
-                <button type="button" className="nav-plain" onClick={onProviderSignup}>
+                <button type="button" className="nav-auth-btn" onClick={onProviderSignup}>
                   Create provider account
                 </button>
-              </>
+              </div>
             )}
+            <button type="button" className="nav-cta" onClick={onStartCare}>
+              Start Care Intake <ArrowIcon />
+            </button>
           </div>
-          <button type="button" className="nav-cta" onClick={onStartCare}>
-            Start Care Intake <ArrowIcon />
-          </button>
         </div>
       </nav>
 
