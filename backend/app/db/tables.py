@@ -1,7 +1,18 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.database import Base
@@ -125,6 +136,9 @@ class ProviderRecordORM(Base):
     contact_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     verified_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    capacity: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    bio: Mapped[str | None] = mapped_column(Text, nullable=True)
+    service_areas_json: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=True
     )
@@ -192,7 +206,16 @@ class MatchRecordORM(Base):
 
 class ReferralRecordORM(Base):
     __tablename__ = "referrals"
-    __table_args__ = (Index("ix_referrals_status_created_at", "status", "created_at"),)
+    __table_args__ = (
+        Index("ix_referrals_status_created_at", "status", "created_at"),
+        Index(
+            "ix_referrals_provider_dates_status",
+            "provider_id",
+            "status",
+            "care_start_date",
+            "care_end_date",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     session_id: Mapped[str] = mapped_column(
@@ -203,12 +226,34 @@ class ReferralRecordORM(Base):
     tracking_code: Mapped[str | None] = mapped_column(
         String(24), unique=True, index=True, nullable=True
     )
+    request_code: Mapped[str | None] = mapped_column(
+        String(24), unique=True, index=True, nullable=True
+    )
+    care_start_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    care_end_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    care_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    patient_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    patient_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    patient_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="pending", index=True)
     validation_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
     contact_verified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     share_consent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    seen_by_admin_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    admin_decided_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    admin_decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    seen_by_provider_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    flagged_overdue_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -233,12 +278,16 @@ class ReferralEventRecordORM(Base):
     from_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     to_status: Mapped[str] = mapped_column(String(32))
     actor_type: Mapped[str] = mapped_column(String(32))
+    actor_role: Mapped[str | None] = mapped_column(String(32), nullable=True)
     actor_id: Mapped[str] = mapped_column(String(255))
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
+
+
+RequestEventRecordORM = ReferralEventRecordORM
 
 
 class CareRecommendationRecordORM(Base):
@@ -372,6 +421,7 @@ class InAppNotificationRecordORM(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     recipient_subject: Mapped[str] = mapped_column(String(255), index=True)
+    recipient_role: Mapped[str | None] = mapped_column(String(32), nullable=True)
     notification_type: Mapped[str] = mapped_column(String(64))
     title: Mapped[str] = mapped_column(String(255))
     body: Mapped[str] = mapped_column(Text)
@@ -379,4 +429,62 @@ class InAppNotificationRecordORM(Base):
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+
+
+class RequestCodeSequenceORM(Base):
+    __tablename__ = "request_code_sequences"
+
+    year: Mapped[int] = mapped_column(Integer, primary_key=True)
+    last_value: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class RequestComplaintRecordORM(Base):
+    __tablename__ = "complaints"
+    __table_args__ = (Index("ix_complaints_status_created_at", "status", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    referral_id: Mapped[str] = mapped_column(
+        ForeignKey("referrals.id", ondelete="CASCADE"), index=True
+    )
+    user_subject: Mapped[str] = mapped_column(String(255), index=True)
+    reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(32), default="open", index=True)
+    resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reassigned_provider_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+    )
+
+
+class ProviderWaitlistRecordORM(Base):
+    __tablename__ = "waitlists"
+    __table_args__ = (
+        Index("ix_waitlists_provider_status_created", "provider_id", "status", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    provider_id: Mapped[str] = mapped_column(String(64), index=True)
+    user_subject: Mapped[str] = mapped_column(String(255), index=True)
+    referral_id: Mapped[str | None] = mapped_column(
+        ForeignKey("referrals.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    care_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    care_end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="waiting", index=True)
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
     )

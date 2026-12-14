@@ -54,10 +54,15 @@ def test_all_alembic_migrations_upgrade_clean_sqlite_database(tmp_path, monkeypa
             "patient_profiles",
             "in_app_notifications",
             "audit_log",
+            "request_code_sequences",
+            "complaints",
+            "waitlists",
         } <= tables
-        assert {"family_auth0_subject", "tracking_code", "responded_at"} <= referral_columns
+        assert {"family_auth0_subject", "tracking_code", "request_code", "responded_at"} <= (
+            referral_columns
+        )
         assert {"password_hash", "is_active"} <= user_columns
-        assert {"user_id", "application_id", "created_at"} <= provider_columns
-        assert revision == "a1b2c3d4e5f6"
+        assert {"user_id", "application_id", "capacity", "created_at"} <= provider_columns
+        assert revision == "b2c3d4e5f6a7"
     finally:
         clear_settings_cache()

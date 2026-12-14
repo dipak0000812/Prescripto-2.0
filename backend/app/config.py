@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     public_demo_mode: bool = False
     demo_max_messages_per_session: int = 50
     seed_demo_providers: bool = True
+    enable_availability_checks: bool = True
+    complaint_after_hours: int = Field(default=72, gt=0, le=720)
 
     @property
     def telephony_configured(self) -> bool:
