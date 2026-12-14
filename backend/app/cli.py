@@ -11,8 +11,11 @@ from app.db.tables import (
     IntakeRecordORM,
     ProviderApplicationRecordORM,
     ProviderRecordORM,
+    ProviderWaitlistRecordORM,
     ReferralEventRecordORM,
     ReferralRecordORM,
+    RequestCodeSequenceORM,
+    RequestComplaintRecordORM,
     SessionRecord,
     UserRecordORM,
 )
@@ -212,6 +215,24 @@ def seed_dev(*, admin_password: str = "LocalAdmin#2026", session_factory=None) -
             password_hash=hash_password("ProviderSeed#2026"),
             created_at=now - timedelta(days=14),
         )
+        patient_one = _ensure_seed_user(
+            db,
+            subject="local|seed-patient-01",
+            email="patient@zenkai.local",
+            display_name="Asha Deshmukh",
+            roles=[PATIENT_ROLE],
+            password_hash=hash_password("PatientSeed#2026"),
+            created_at=now - timedelta(days=28),
+        )
+        patient_two = _ensure_seed_user(
+            db,
+            subject="local|seed-patient-02",
+            email="patient2@zenkai.local",
+            display_name="Vikram Kulkarni",
+            roles=[PATIENT_ROLE],
+            password_hash=hash_password("PatientSeed#2026"),
+            created_at=now - timedelta(days=21),
+        )
 
         approved_profile = _build_seed_profile(
             city="Pune",
@@ -241,7 +262,8 @@ def seed_dev(*, admin_password: str = "LocalAdmin#2026", session_factory=None) -
             languages=["Marathi", "Hindi"],
         )
 
-        if db.get(ProviderRecordORM, approved_provider_id) is None:
+        existing_approved_provider = db.get(ProviderRecordORM, approved_provider_id)
+        if existing_approved_provider is None:
             payload = {
                 "id": approved_provider_id,
                 "name": "Sahyadri Elder Care",
@@ -259,6 +281,11 @@ def seed_dev(*, admin_password: str = "LocalAdmin#2026", session_factory=None) -
                     id=approved_provider_id,
                     name="Sahyadri Elder Care",
                     provider_type="home_care",
+                    bio=(
+                        "24x7 home nursing, physiotherapy, and geriatric recovery care across Pune."
+                    ),
+                    service_areas_json=["Kothrud", "Karve Nagar", "Deccan"],
+                    capacity=1,
                     payload_json=payload,
                     verification_status="verified",
                     is_active=True,
@@ -275,6 +302,16 @@ def seed_dev(*, admin_password: str = "LocalAdmin#2026", session_factory=None) -
                     created_at=now - timedelta(days=20),
                 )
             )
+        else:
+            existing_approved_provider.bio = (
+                existing_approved_provider.bio
+                or "24x7 home nursing, physiotherapy, and geriatric recovery care across Pune."
+            )
+            existing_approved_provider.service_areas_json = (
+                existing_approved_provider.service_areas_json
+                or ["Kothrud", "Karve Nagar", "Deccan"]
+            )
+            existing_approved_provider.capacity = max(1, existing_approved_provider.capacity or 1)
 
         app_specs = [
             (
@@ -395,28 +432,54 @@ def seed_dev(*, admin_password: str = "LocalAdmin#2026", session_factory=None) -
             )
 
         referral_plan = [
-            (28, "provider_accepted"),
-            (25, "provider_accepted"),
-            (22, "provider_declined"),
-            (19, "provider_accepted"),
-            (16, "provider_accepted"),
-            (13, "provider_declined"),
-            (9, "provider_accepted"),
-            (5, "pending_provider_response"),
-            (2, "pending_provider_response"),
-            (0, "pending_provider_response"),
+            (28, "accepted_by_provider"),
+            (25, "accepted_by_provider"),
+            (22, "rejected_by_provider"),
+            (19, "accepted_by_provider"),
+            (16, "accepted_by_provider"),
+            (13, "rejected_by_provider"),
+            (9, "accepted_by_provider"),
+            (5, "complaint_raised"),
+            (2, "sent_to_provider"),
+            (0, "submitted"),
         ]
+        seq_row = db.get(RequestCodeSequenceORM, now.year)
+        if seq_row is None:
+            db.add(RequestCodeSequenceORM(year=now.year, last_value=10))
+        elif seq_row.last_value < 10:
+            seq_row.last_value = 10
+
         for idx, (days_ago, ref_status) in enumerate(referral_plan, start=1):
             ref_id = f"seed-ref-{idx:02d}"
             existing_ref = db.get(ReferralRecordORM, ref_id)
             created_at = now - timedelta(days=days_ago, hours=idx % 5)
+            request_code = f"ZK-{now.year}-{idx:06d}"
+            owner = patient_one if idx % 2 == 1 else patient_two
+            care_start = (now + timedelta(days=idx + 1)).date()
+            care_end = care_start + timedelta(days=3)
             if existing_ref is not None:
                 if existing_ref.contact_verified_at is None:
                     existing_ref.contact_verified_at = existing_ref.created_at
+                if not existing_ref.request_code:
+                    existing_ref.request_code = request_code
                 continue
             responded_at = (
                 created_at + timedelta(hours=3)
-                if ref_status in {"provider_accepted", "provider_declined"}
+                if ref_status in {"accepted_by_provider", "rejected_by_provider"}
+                else None
+            )
+            admin_seen_at = (
+                created_at + timedelta(minutes=20) if ref_status != "submitted" else None
+            )
+            admin_decided_at = (
+                created_at + timedelta(minutes=30)
+                if ref_status
+                in {"accepted_by_provider", "rejected_by_provider", "sent_to_provider"}
+                else None
+            )
+            provider_seen_at = (
+                created_at + timedelta(hours=1)
+                if ref_status in {"accepted_by_provider", "rejected_by_provider"}
                 else None
             )
             sess_id = f"seed-sess-{idx:02d}"
@@ -437,7 +500,7 @@ def seed_dev(*, admin_password: str = "LocalAdmin#2026", session_factory=None) -
                     current_state="REFERRAL_CONFIRMATION",
                     structured_json={
                         "caller": {
-                            "name": f"Family Member {idx}",
+                            "name": owner.display_name or f"Family Member {idx}",
                             "phone": f"+9198221100{idx:02d}",
                             "relationship_to_care_recipient": "Child",
                         },
@@ -471,10 +534,24 @@ def seed_dev(*, admin_password: str = "LocalAdmin#2026", session_factory=None) -
                     id=ref_id,
                     session_id=sess_id,
                     provider_id=approved_provider_id,
+                    family_auth0_subject=owner.auth0_subject,
                     tracking_code=f"ZNK-SEED{idx:04d}",
+                    request_code=request_code,
+                    care_start_date=care_start,
+                    care_end_date=care_end,
+                    care_summary=f"Post-discharge recovery support plan #{idx}.",
+                    patient_name=owner.display_name,
+                    patient_phone=f"+9198221100{idx:02d}",
+                    patient_email=owner.email,
                     status=ref_status,
                     contact_verified_at=created_at,
                     share_consent_at=created_at,
+                    seen_by_admin_at=admin_seen_at,
+                    admin_decided_at=admin_decided_at,
+                    seen_by_provider_at=provider_seen_at,
+                    flagged_overdue_at=(created_at + timedelta(hours=73))
+                    if ref_status == "complaint_raised"
+                    else None,
                     responded_at=responded_at,
                     created_at=created_at,
                     updated_at=responded_at or created_at,
@@ -484,20 +561,69 @@ def seed_dev(*, admin_password: str = "LocalAdmin#2026", session_factory=None) -
                 ReferralEventRecordORM(
                     id=f"seed-ref-ev-{idx:02d}",
                     referral_id=ref_id,
-                    event="created",
+                    event="submitted",
                     from_status=None,
-                    to_status=ref_status,
+                    to_status="submitted",
                     actor_type="patient",
-                    actor_id=sess_id,
-                    notes="Local seed referral",
+                    actor_role="patient",
+                    actor_id=owner.auth0_subject,
+                    notes="Local seed care request submitted",
                     created_at=created_at,
+                )
+            )
+            if ref_status != "submitted":
+                db.add(
+                    ReferralEventRecordORM(
+                        id=f"seed-ref-ev-{idx:02d}-adm",
+                        referral_id=ref_id,
+                        event=ref_status,
+                        from_status="submitted",
+                        to_status=ref_status,
+                        actor_type="provider"
+                        if ref_status in {"accepted_by_provider", "rejected_by_provider"}
+                        else ("patient" if ref_status == "complaint_raised" else "admin"),
+                        actor_role="provider"
+                        if ref_status in {"accepted_by_provider", "rejected_by_provider"}
+                        else ("patient" if ref_status == "complaint_raised" else "admin"),
+                        actor_id=approved_user.auth0_subject
+                        if ref_status in {"accepted_by_provider", "rejected_by_provider"}
+                        else admin_subject,
+                        notes=f"Seed progression to {ref_status}",
+                        created_at=responded_at or (created_at + timedelta(minutes=30)),
+                    )
+                )
+
+        if db.get(RequestComplaintRecordORM, "seed-complaint-01") is None:
+            db.add(
+                RequestComplaintRecordORM(
+                    id="seed-complaint-01",
+                    referral_id="seed-ref-08",
+                    user_subject=patient_two.auth0_subject,
+                    reason="No coordinator update after 72 hours from submission.",
+                    status="open",
+                    created_at=now - timedelta(days=1),
+                    updated_at=now - timedelta(days=1),
+                )
+            )
+        if db.get(ProviderWaitlistRecordORM, "seed-waitlist-01") is None:
+            db.add(
+                ProviderWaitlistRecordORM(
+                    id="seed-waitlist-01",
+                    provider_id=approved_provider_id,
+                    user_subject=patient_two.auth0_subject,
+                    care_start_date=(now + timedelta(days=2)).date(),
+                    care_end_date=(now + timedelta(days=5)).date(),
+                    status="waiting",
+                    created_at=now - timedelta(hours=12),
+                    updated_at=now - timedelta(hours=12),
                 )
             )
 
         db.commit()
     return (
-        "Seeded local dev data: 1 admin (admin@zenkai.local), "
-        "3 provider applications (approved/pending/rejected), and 10 referrals across 30 days."
+        "Seeded local dev data: 1 admin (admin@zenkai.local), 2 patient accounts, "
+        "3 provider applications (approved/pending/rejected), 10 referrals across 30 days, "
+        "plus sample complaint and waitlist."
     )
 
 

@@ -113,6 +113,53 @@ needs to be retained. Separately saved family profiles are encrypted and expire
 after 90 days; back up the encryption key securely, because losing it makes
 those profiles unreadable.
 
+## Render staging & production configuration checklist
+
+For a real staging or production Render service backed by PostgreSQL (instead of the `evaluation` demo mode), set the following environment variables in Render before building and deploying:
+
+### Backend runtime variables
+
+| Variable | Value / Purpose |
+|---|---|
+| `ZENKAI_DEPLOYMENT_MODE` | `staging` or `production` (never `local` or `evaluation` on live intake) |
+| `APP_ENV` | `production` |
+| `PUBLIC_DEMO_MODE` | `false` (ensures zero mock/simulated data and `/runtime-config.js` outputs `"publicDemo": false`) |
+| `SEED_DEMO_PROVIDERS` | `false` |
+| `USE_ALEMBIC` | `true` |
+| `DATABASE_URL` | PostgreSQL SSL connection string (`postgresql+psycopg://...` or Neon/Render Postgres URL) |
+| `JWT_SECRET` | High-entropy random signing secret (`>= 32` chars) |
+| `CORS_ORIGINS` | Exact HTTPS origin(s), e.g. `https://zenkai-staging.onrender.com` |
+| `FAMILY_PROFILE_ENCRYPTION_KEY` | Generated Fernet key for encrypted `patient_profiles` |
+| `ENABLE_AVAILABILITY_CHECKS` | `true` (enforces provider `capacity` + overlap locking and waitlist checks) |
+| `COMPLAINT_AFTER_HOURS` | `72` (default 3-day threshold before emergency complaints & overdue auto-flagging) |
+| `ENABLE_EMAIL_NOTIFICATIONS` | `true` when sending transactional emails |
+| `RESEND_API_KEY` | Resend API secret key (when email enabled) |
+| `EMAIL_FROM_ADDRESS` | Verified sender address (when email enabled) |
+| `STAFF_NOTIFICATION_EMAIL` | Coordinator inbox for new applications, requests, and escalations |
+| `LLM_PROVIDER` / `ENABLE_OLLAMA` | Production requires `LLM_PROVIDER=ollama` & `ENABLE_OLLAMA=true` (or Groq/staging mode per `config.py`) |
+
+### Frontend build-time (`VITE_*`) variables
+
+`VITE_*` variables are baked into the Vite production bundle at Docker build time (`npm run build`). Whenever any `VITE_*` value changes on Render, use **Manual Deploy → Clear build cache & deploy**:
+
+- `VITE_API_BASE_URL` (leave empty for same-origin Docker deploy behind FastAPI, or set API HTTPS URL)
+- `VITE_PUBLIC_DEMO=false`
+- `VITE_CONTACT_PHONE` and `VITE_SUPPORT_EMAIL`
+- `VITE_AUTH0_DOMAIN`, `VITE_AUTH0_CLIENT_ID`, `VITE_AUTH0_AUDIENCE` (only if Auth0 is enabled alongside cookie/JWT auth)
+
+### Database migrations & admin setup
+
+Run migrations on deploy or in Render shell before accepting traffic:
+
+```bash
+cd backend && alembic upgrade head
+python -m app.cli create-admin --email admin@example.org --name "Zenkai Admin"
+```
+
+Verify post-deploy:
+- `GET /health` returns `{"status": "ok", "service": "zenkai"}`
+- `GET /runtime-config.js` returns `"publicDemo": false`
+
 ## Local development
 
 Copy `.env.example` to `.env` and run `docker compose up -d --build`. This
