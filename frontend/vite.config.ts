@@ -7,6 +7,7 @@ const proxiedPaths = [
   '/account',
   '/sessions',
   '/requests',
+  '/waitlists',
   '/events',
   '/family',
   '/family-profiles',
@@ -33,6 +34,20 @@ export default defineConfig({
         {
           target: apiTarget,
           changeOrigin: true,
+          ...(path !== '/health' && path !== '/runtime-config.js'
+            ? {
+                bypass(req) {
+                  const accept = req.headers.accept ?? ''
+                  if (
+                    req.method === 'GET' &&
+                    accept.includes('text/html') &&
+                    !accept.includes('text/event-stream')
+                  ) {
+                    return '/index.html'
+                  }
+                },
+              }
+            : {}),
         },
       ]),
     ),
