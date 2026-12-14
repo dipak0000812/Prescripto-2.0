@@ -4,6 +4,7 @@
 services:
   - type: web
     name: zenkai-evaluation
+    branch: main
     runtime: docker
     plan: free
     dockerContext: .
